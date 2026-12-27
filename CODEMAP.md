@@ -74,7 +74,7 @@ sources, build configuration and documentation. Maps themselves are navigation a
 | File | Domain | Function |
 | --- | --- | --- |
 | `Cargo.toml` | Build | Package, explicit vendor features, dependencies and release/lint settings |
-| `LICENSE` | Distribution | MITNC-1.0 license for fast-audio project code |
+| `LICENSE` | Distribution | MITNC-1.1 license for fast-audio project code |
 | `CHANGELOG.md` | Distribution | User-visible changes and public preview history |
 | `.github/workflows/ci.yml` | CI | Change-scoped portable Rust, Cargo package and website checks with one merge status |
 | `build.rs` | Build | Compile/link selected native adapters with parallel per-`.cu` mtime-incremental `nvcc` builds and SDK/architecture overrides |
