@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "benchmarks:refresh": "python3 scripts/update-benchmarks.py",
+    "prebuild": "python3 scripts/update-benchmarks.py",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

@@ -13,7 +13,7 @@ const peak = (x: number, center: number, width: number) => Math.exp(-((x - cente
 
 function drawSurface(ctx: CanvasRenderingContext2D, width: number, height: number, preset: number, phase: number) {
   ctx.clearRect(0, 0, width, height);
-  const rows = 83, columns = 172;
+  const rows = 53, columns = 140;
   // Axonometric projection of the frequency, amplitude and time coordinates.
   const projection = new Matrix4().set(
     width * 0.76, 0, -width * 0.22, width * 0.24,
@@ -22,6 +22,11 @@ function drawSurface(ctx: CanvasRenderingContext2D, width: number, height: numbe
   );
   const point = new Vector3();
   const project = (x: number, z: number, amplitude: number) => point.set(x, amplitude, z).applyMatrix4(projection);
+  const ink = ctx.createLinearGradient(0, height, width * 0.54, height * 0.05);
+  ink.addColorStop(0, '#537db5');
+  ink.addColorStop(0.38, '#73bde7');
+  ink.addColorStop(0.73, '#a2f2ff');
+  ink.addColorStop(1, '#eee9ff');
   // The illustration samples a different spectral envelope for each preset.
   for (let row = 0; row < rows; row++) {
     const z = row / (rows - 1);
@@ -53,16 +58,10 @@ function drawSurface(ctx: CanvasRenderingContext2D, width: number, height: numbe
     mask.lineTo(rx, ry + height * 0.015);
     mask.lineTo(lx, ly + height * 0.015);
     mask.closePath();
-    ctx.fillStyle = '#191918';
+    ctx.fillStyle = 'rgba(9, 24, 52, .88)';
     ctx.fill(mask);
-    const ink = ctx.createLinearGradient(0, height * 0.98, width * 0.39, height * 0.04);
-    ink.addColorStop(0, '#6d4937');
-    ink.addColorStop(0.23, '#bd5c38');
-    ink.addColorStop(0.49, '#ff7944');
-    ink.addColorStop(0.73, '#ffab74');
-    ink.addColorStop(1, '#ffe3b9');
     ctx.strokeStyle = ink;
-    ctx.lineWidth = width < 430 ? 0.9 : 1.06;
+    ctx.lineWidth = width < 430 ? 0.72 : 0.9;
     ctx.stroke(ridge);
   }
 }
@@ -107,12 +106,12 @@ export function AudioCanvas({ lang }: { lang: Lang }) {
   }, [preset, playing]);
 
   return <figure className="monitor">
-    <figcaption><span><AudioWaveform size={17}/>{words('Signal explorer', '信号浏览器', '信号ビューア')[lang]}</span><small>{words('Synthetic spectrum', '合成频谱', '合成スペクトル')[lang]}</small></figcaption>
+    <figcaption><span><AudioWaveform size={17}/>{words('Signal explorer', '交互声谱', 'スペクトルビューア')[lang]}</span><small>{words('Synthetic spectrum', '合成频谱', '合成スペクトル')[lang]}</small></figcaption>
     <div className="plot">
       <canvas ref={canvas} role="img" aria-label={presets[preset][lang] + ' · ' + words('frequency over time', '频率随时间变化', '周波数の時間変化')[lang]}/>
       <i className="corner tl"/><i className="corner tr"/><i className="corner bl"/><i className="corner br"/>
     </div>
     <div className="monitor-controls"><div className="presets">{presets.map((item, index) => <button key={item.en} aria-pressed={preset === index} onClick={() => setPreset(index)}>{item[lang]}</button>)}</div>
-      <button className="play" aria-label={(playing ? words('Pause animation', '暂停动画', 'アニメーションを一時停止') : words('Play animation', '播放动画', 'アニメーションを再生'))[lang]} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={15}/> : <Play size={15}/>}</button></div>
+      <button className="play" aria-label={(playing ? words('Pause animation', '暂停动画', 'アニメーションを一時停止') : words('Play animation', '播放动画', 'アニメーションを再生'))[lang]} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={14}/> : <Play size={14}/>}</button></div>
   </figure>;
 }

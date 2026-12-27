@@ -3,27 +3,61 @@
 #include <cstdint>
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
+#include <cublasLt.h>
 
 static constexpr size_t FA_CUDA_REDUCE_SCRATCH_GROUPS = 32;
-static constexpr size_t FA_CUDA_BLAS_WORKSPACE_BYTES = 8 * 1024 * 1024;
+static constexpr size_t FA_CUDA_BLAS_WORKSPACE_BYTES = 32 * 1024 * 1024;
 
 // Shared device control block for CUDA-Graph-safe dynamic-LR AdamW (FP32 and BF16 master-weight).
 struct AdamwDeviceCtrl {
     uint64_t step;
     float lr;
     float grad_scale;
-    // Followed immediately by `double partials[total_partials]` at 16-byte offset.
+    float decay_factor;
+    float step_size;
+    float inv_sqrt_bc2;
+    float reserved_pad;
+    // Followed immediately by `double partials[total_partials]` at 32-byte offset.
 };
-static_assert(sizeof(AdamwDeviceCtrl) == 16, "AdamwDeviceCtrl ABI mismatch");
+static_assert(sizeof(AdamwDeviceCtrl) == 32, "AdamwDeviceCtrl ABI mismatch");
+
+struct FaAdamwParamDesc {
+    float *master_f32;
+    void *mirror_param;
+    const void *grad;
+    float *m_f32;
+    float *v_f32;
+    uint64_t n;
+    uint32_t norm_block_offset;
+    uint32_t norm_blocks;
+    uint32_t upd_block_offset;
+    uint32_t upd_blocks;
+    int32_t mirror_dtype;
+    int32_t grad_dtype;
+};
+static_assert(sizeof(FaAdamwParamDesc) == 72, "FaAdamwParamDesc ABI mismatch");
 
 struct Context {
     int device;
     int cc_major;
+    int cc_minor;
+    int sm_count;
+    size_t l2_bytes;
     cudaStream_t stream;
+    cudaStream_t main_stream;
+    cudaStream_t aux_streams[2];
+    cudaEvent_t graph_events[64];
+    int graph_fork_ready;
     cublasHandle_t blas;       // Permanently CUBLAS_PEDANTIC_MATH (StrictFp32)
-    cublasHandle_t blas_tc;    // Tensor Core handle (CUBLAS_DEFAULT_MATH for explicit TF32/BF16)
-    int precision_policy;      // 0 = StrictFp32, 1 = Tf32, 2 = Bf16Mixed
+    cublasHandle_t blas_tc;    // Tensor Core handle (CUBLAS_DEFAULT_MATH for explicit TF32/BF16/FP16)
+    cublasLtHandle_t blas_lt;  // cuBLASLt heuristic-cached Tensor Core handle
+    void *cudnn_handle;        // Lazily initialized shared cudnnHandle_t (when cudnn feature enabled)
+    void (*cudnn_destroy_fn)(void *);
+    int precision_policy;      // 0 = StrictFp32, 1 = Tf32, 2 = Bf16Mixed/Fp16Mixed
     void *blas_workspace;
+    void *main_blas_workspace;
+    void *aux_blas_workspaces[2];
+    int active_stream_slot;
     float *reduce_scratch;
     // SDPA L2-cached P, dS, and GQA partial buffers (allocated at plan creation, freed at context destroy)
     float *sdpa_p_cache;

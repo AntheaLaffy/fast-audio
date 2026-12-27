@@ -68,12 +68,12 @@ retains standard mode and batch-major layout as explicit controls. The current w
 champions remain unchanged; fresh paired confirmation and full-model execution are still
 required before performance promotion.
 
-Evidence: [MKL layers](../benchmarks/results/2026-10-17-gtcrn-gru-mkl/validation.json),
-[standard GPU](../benchmarks/results/2026-10-17-gtcrn-gru-cudnn/validation.json),
-[persistent batch-major](../benchmarks/results/2026-10-17-gtcrn-gru-cudnn-small-h/validation.json),
-and [persistent sequence-major](../benchmarks/results/2026-10-17-gtcrn-gru-cudnn-seq-major/validation.json).
-The original full reference is preserved on [CPU](../benchmarks/results/2026-10-17-gtcrn-cpu-reference/reference.json)
-and [CUDA](../benchmarks/results/2026-10-17-gtcrn-cuda-reference/reference.json).
+Evidence: MKL layers (historical raw artifact removed 2026-12-22),
+standard GPU (historical raw artifact removed 2026-12-22),
+persistent batch-major (historical raw artifact removed 2026-12-22),
+and persistent sequence-major (historical raw artifact removed 2026-12-22).
+The original full reference is preserved on CPU (historical raw artifact removed 2026-12-22)
+and CUDA (historical raw artifact removed 2026-12-22).
 
 The CPU reference uses Torch 2.14.1+cpu, NumPy 2.5.4 and einops 0.7.0; the GPU reference
 uses Torch 2.14.0+cu130, NumPy 2.2.6 and einops 0.8.2. Environment companions record these
@@ -106,10 +106,10 @@ by at most `1.50e-8` on Intel and `2.99e-8` on GPU. Each inverse consumes the ca
 PyTorch enhanced spectrum, so this establishes stage correctness rather than a native
 end-to-end model result.
 
-Evidence: [Intel stages](../benchmarks/results/2026-10-17-gtcrn-stages-mkl/validation.json),
-[NVIDIA stages](../benchmarks/results/2026-10-17-gtcrn-stages-cudnn/validation.json),
-[CPU convolution captures](../benchmarks/results/2026-10-17-gtcrn-conv-cpu-reference/reference.json)
-and [CUDA convolution captures](../benchmarks/results/2026-10-17-gtcrn-conv-cuda-reference/reference.json).
+Evidence: Intel stages (historical raw artifact removed 2026-12-22),
+NVIDIA stages (historical raw artifact removed 2026-12-22),
+CPU convolution captures (historical raw artifact removed 2026-12-22)
+and CUDA convolution captures (historical raw artifact removed 2026-12-22).
 Earlier reference and GRU artifacts remain unchanged. The new captures use one warm-up
 and one timing sample solely to collect additional fixtures. Native layer samples use
 20 warm-ups and 7 by 50 iterations, without matched Torch timing. These diagnostics
@@ -148,10 +148,10 @@ These checks connect native stages rather than replaying captured activations as
 Every output passes `2e-4 + 2e-4*abs(expected)`, including values whose absolute error
 exceeds the constant term. No tolerance was relaxed for integration or BatchNorm folding.
 
-Evidence: [complete Intel validation](../benchmarks/results/2026-10-17-gtcrn-native-mkl/validation.json),
-[complete NVIDIA validation](../benchmarks/results/2026-10-17-gtcrn-native-cudnn/validation.json),
-[CPU weights/traces](../benchmarks/results/2026-10-17-gtcrn-model-cpu-reference/reference.json)
-and [CUDA weights/traces](../benchmarks/results/2026-10-17-gtcrn-model-cuda-reference/reference.json).
+Evidence: complete Intel validation (historical raw artifact removed 2026-12-22),
+complete NVIDIA validation (historical raw artifact removed 2026-12-22),
+CPU weights/traces (historical raw artifact removed 2026-12-22)
+and CUDA weights/traces (historical raw artifact removed 2026-12-22).
 Earlier isolated-stage diagnostics remain available as controls and numerical evidence.
 Native timing uses two warm-ups and three samples of five calls, without matched
 PyTorch timing; reference capture uses one sample for additional fixtures. This establishes

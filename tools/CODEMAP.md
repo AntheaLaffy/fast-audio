@@ -27,6 +27,8 @@ Full-output PyTorch comparison and checksum-verified source archive restoration.
 | Check native tapes and repeated procedural training | Training correctness | `check_autograd.py` | Full composition/branch/dense/audio FP32 exports, fixture/schema/profile/backend scope, independent evolving Torch trajectories and `../docs/autodiff-v1.md` |
 | Characterize native complete training against eager/compiled/captured Torch | Training measurement | `training_protocol.py`, `training_benchmark.py`, `training_torch_worker.py`, `build_training.py`, `assess_training.py` | Fixed training protocol, `../src/bin/fa-training.rs`, independent evolving controls, reset/repeat/resource/transport gates and exact artifact recovery |
 
+`measurement_db.py` owns the versioned, tracked SQLite receipt schema, transactional ingestion, latest selectors and read-only analytics CLI. Measurement producers use `benchmark_receipt.py` to persist both a v1 JSON receipt and its normalized database rows. The website builds static JSON from the database and requires no live DB at deployment time.
+
 ## Files
 
 `check_release.py` checks candidate version metadata and selects a merged stable tag for the portable API compatibility CI job.
@@ -34,8 +36,21 @@ Full-output PyTorch comparison and checksum-verified source archive restoration.
 | File | Domain | Deps | Function |
 | --- | --- | --- | --- |
 | `check_phase_ab.py` | Prototype correctness | ← `../examples/audio-bf16-bench.rs` and PyTorch | Independent CPU FP32 and CUDA BF16 operator and short training trajectory checks |
+| `bench_a1_vs_pytorch.py` | Mixed-precision measurement | ← `../examples/mixed-precision-bench.rs` and CUDA PyTorch | Ticket A1 parity gate (10-step BF16 `TypedTape` vs PyTorch `autocast(bfloat16)`) and 3-block counterbalanced Cast bandwidth + FFN step comparison |
+| `bench_a2_vs_pytorch.py` | Mixed-precision dense/GEMV measurement | ← `../examples/cublaslt-bench.rs` and CUDA PyTorch | Ticket A2 parity gate (GEMV/GEMM fused epilogues) and 3-block counterbalanced comparison against PyTorch `2.14.1` Eager, `torch.compile`, and CUDA Graph |
+| `bench_a3_vs_pytorch.py` | Mixed-precision spatial measurement | ← `../examples/cudnn-conv-bench.rs` and CUDA PyTorch | Ticket A3 parity gate (grouped/dilated/output-padded Conv1d/2d & Transpose + fused SiluBias) and 3-block counterbalanced comparison against PyTorch `2.14.1` cuDNN (`NCHW` & `channels_last`) |
+| `bench_a5_vs_pytorch.py` | Ticket A5 CPU/GPU mixed-precision measurement | ← `../examples/bench_a5_{cpu,gpu}.rs`, `../target/release/examples/bench_a5_gpu`, PyTorch | Paired `--mode cpu` (PyTorch Eager & Inductor) and `--mode gpu` (50-step FP32-master BF16 parity + PyTorch AMP-BF16 & Pure-BF16 `torch.compile + CUDAGraph` + fused `AdamW` throughput comparison) |
+| `bench_a6_vs_pytorch.py` | Ticket A6 FP16 GPU measurement | ← `../examples/bench_a6_gpu.rs`, `../target/release/examples/bench_a6_gpu`, PyTorch | 50-step `autocast(float16) + GradScaler` trajectory parity + 3-block counterbalanced FP16 training (`compile+cg` & Eager) and FP16 GEMV/SDPA operator benchmark harness for `T4 sm_75` and `L4 sm_89` |
+| `bench_b1_vs_pytorch.py` | Ticket B1 Complex64 CPU/GPU measurement | ← `../examples/bench_b1_{cpu,gpu}.rs` and PyTorch | 10-step Complex64 `TypedTape` parity gate + measured STREAM/D2D ceiling + 3-block counterbalanced CPU/CUDA comparison against PyTorch `2.14+` Eager, `torch.compile(inductor)`, and CUDA Graph |
+| `bench_b2_vs_pytorch.py` | Ticket B2 Indexing CPU/GPU measurement | ← `../examples/bench_b2_{cpu,gpu}.rs` and PyTorch | 10-step RVQ+STE `TypedTape` parity gate + 8M copy ceiling + 3-block counterbalanced CPU/CUDA comparison against PyTorch Eager, `torch.compile(inductor)`, CUDA Graph and compiled CUDA Graph |
+| `check_complex.py` | Ticket B1 Complex64 correctness | ← `FA_COMPLEX_EXPORT` JSON from `tests/complex_{cpu,cuda}.rs` and PyTorch | Independent FP32 and FP64 PyTorch complex autograd loss and gradient verification |
+| `bench_a4_vs_pytorch.py` | Mixed-precision attention measurement | ← `../examples/sdpa-bf16-bench.rs` and CUDA PyTorch | Ticket A4 BF16 parity gate (`D=32..256` + `TypedTape`) and 3-block counterbalanced comparison against PyTorch `2.14.1` `sdpa(flash/cudnn)` and CUDA Graph |
 | `bench_bf16_vs_pytorch.py` | Prototype measurement | ← `../examples/audio-bf16-bench.rs` and CUDA PyTorch | BF16 comparisons with shared Transformer weights and tokens, synchronized wall-time ratios and raw latency samples |
 | `compare_torch.py` | Measurement | ← PyTorch, workload JSON, benchmark binary | Matched timing/fixtures, numerical gates, statistics and source archive including runnable examples and protocol fixtures |
+| `benchmark_receipt.py` | Publication | ← completed A0–A6/B1/B2/foundation/pointwise/training report and raw JSON path | Writes an atomic canonical v1 receipt (normalized modes/precisions/units plus diagnostic quantiles/roofline/memory metrics) and ingests into SQLite |
+| `measurement-schema-v1.sql` | Local storage | ← `measurement_db.py` | Versioned SQLite schema for runs, cases, metrics and comparison modes |
+| `measurement-schema-v2.sql` | Local storage | ← `measurement_db.py` | SQL view for published per-case comparator latencies and derived speedups |
+| `measurement-schema-v3.sql` | Local storage | ← `measurement_db.py` | SQL analytical views (`latest_runs`, `latest_comparisons`, `latest_case_summary`, `regression_debt`) for one-line DB querying and `< 0.95x` floor auditing |
 | `verify_archive.py` | Reproduction | Python standard library | Validate archive/member hashes, restore regular files and recover hashed companion protocols at canonical fixture paths |
 | `assess_candidate.py` | Measurement | Python standard library | Recompute paired ratios and assess three frozen seven-case confirmation executions with primary/regression intervals |
 | `benchmark_protocol.py` | Measurement | Python standard library | Validate declared timing profiles, artifact identity, actual counts and execution order |

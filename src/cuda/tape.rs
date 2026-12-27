@@ -8,8 +8,9 @@ use crate::autograd::{
     },
 };
 use crate::{
-    BinaryOperand, GradientMode, Layout, Result, SdpaOperand, Shape, StorageId, Tensor,
-    cuda::{self, Cuda, DeviceTensor},
+    BinaryOperand, DType, Error, GradientMode, Layout, Result, SdpaOperand, Shape, StorageId,
+    Tensor,
+    cuda::{self, Cuda, DeviceTensor, DeviceTypedView, DeviceTypedViewMut},
     error::invalid,
 };
 use std::{
@@ -26,13 +27,13 @@ unsafe extern "C" {
         gradient: *const f32,
         rate: f32,
     ) -> i32;
-    fn fa_cuda_capture_begin(ctx: *mut c_void) -> i32;
-    fn fa_cuda_capture_end(ctx: *mut c_void, exec_out: *mut *mut c_void) -> i32;
-    fn fa_cuda_capture_abort(ctx: *mut c_void);
-    fn fa_cuda_graph_launch(ctx: *mut c_void, exec: *mut c_void) -> i32;
-    fn fa_cuda_graph_destroy(ctx: *mut c_void, exec: *mut c_void);
-    fn fa_cuda_nvrtc_available() -> i32;
-    fn fa_cuda_nvrtc_compile(
+    pub(super) fn fa_cuda_capture_begin(ctx: *mut c_void) -> i32;
+    pub(super) fn fa_cuda_capture_end(ctx: *mut c_void, exec_out: *mut *mut c_void) -> i32;
+    pub(super) fn fa_cuda_capture_abort(ctx: *mut c_void);
+    pub(super) fn fa_cuda_graph_launch(ctx: *mut c_void, exec: *mut c_void) -> i32;
+    pub(super) fn fa_cuda_graph_destroy(ctx: *mut c_void, exec: *mut c_void);
+    pub(super) fn fa_cuda_nvrtc_available() -> i32;
+    pub(super) fn fa_cuda_nvrtc_compile(
         ctx: *mut c_void,
         source: *const c_char,
         main_name: *const c_char,
@@ -41,7 +42,7 @@ unsafe extern "C" {
         out_handle: *mut *mut c_void,
         out_scratch: *mut *mut f32,
     ) -> i32;
-    fn fa_cuda_nvrtc_launch(
+    pub(super) fn fa_cuda_nvrtc_launch(
         handle: *mut c_void,
         grid_x: u32,
         block_x: u32,
@@ -49,7 +50,7 @@ unsafe extern "C" {
         kernel_params: *mut *mut c_void,
         is_finalize: i32,
     ) -> i32;
-    fn fa_cuda_nvrtc_destroy(handle: *mut c_void);
+    pub(super) fn fa_cuda_nvrtc_destroy(handle: *mut c_void);
 }
 
 pub(crate) struct Gpu(pub Cuda);
@@ -72,6 +73,7 @@ pub(crate) enum Forward {
     Rope(Box<cuda::RopePlan>),
     Pad(Box<cuda::PadPlan>),
     Cat(Box<cuda::CatPlan>),
+    Cast(Box<cuda::CastPlan>),
 }
 pub(crate) enum Backward {
     Unary(Box<cuda::UnaryBackward>),
@@ -92,6 +94,16 @@ pub(crate) enum Backward {
     Rope(Box<cuda::RopeBackward>),
     Pad(Box<cuda::PadBackward>),
     Cat(Box<cuda::CatBackward>),
+    Cast(Box<cuda::CastBackward>),
+}
+fn require_f32_dtype(dtype: DType) -> Result<()> {
+    if dtype != DType::F32 {
+        return Err(Error::Unsupported(
+            "strict FP32 cuda::Tape only supports DType::F32; use cuda::TypedTape for mixed precision"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 fn memory(workspace: usize, metadata: usize, shared: usize) -> PlanMemory {
     PlanMemory {
@@ -109,10 +121,12 @@ impl Backend for Gpu {
     fn check(&self, tensor: &DeviceTensor) -> Result<()> {
         self.0.owns(tensor)
     }
-    fn zeros(&self, shape: &Shape) -> Result<DeviceTensor> {
+    fn zeros(&self, shape: &Shape, dtype: DType) -> Result<DeviceTensor> {
+        require_f32_dtype(dtype)?;
         self.0.zeros(shape.dims())
     }
-    fn scalar(&self, value: f32) -> Result<DeviceTensor> {
+    fn scalar(&self, value: f32, dtype: DType) -> Result<DeviceTensor> {
+        require_f32_dtype(dtype)?;
         self.0.upload(&Tensor::from_vec([], vec![value])?)
     }
     fn clear(&self, tensor: &mut DeviceTensor) -> Result<()> {
@@ -156,10 +170,17 @@ impl Backend for Gpu {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<&Layout>; 3],
-        output: &Layout,
+        inputs: [Option<(&Layout, DType)>; 3],
+        output: (&Layout, DType),
     ) -> Result<Forward> {
-        let a = inputs[0].unwrap();
+        require_f32_dtype(output.1)?;
+        for entry in inputs.iter().flatten() {
+            require_f32_dtype(entry.1)?;
+        }
+        let a = inputs[0].unwrap().0;
+        let b = inputs[1].map(|(l, _)| l);
+        let c = inputs[2].map(|(l, _)| l);
+        let output = output.0;
         Ok(match op {
             Operation::Unary(op) => {
                 Forward::Unary(Box::new(cuda::UnaryPlan::new(&self.0, *op, a, output)?))
@@ -168,7 +189,7 @@ impl Backend for Gpu {
                 &self.0,
                 *op,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Reduce(spec) => {
@@ -177,43 +198,43 @@ impl Backend for Gpu {
             Operation::Matmul => Forward::Matmul(Box::new(cuda::MatmulPlan::new(
                 &self.0,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Bmm(spec) => Forward::Bmm(Box::new(cuda::BatchedMatmulPlan::new(
                 &self.0,
                 spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Sdpa(spec) => Forward::Sdpa(Box::new(cuda::SdpaPlan::new(
                 &self.0,
                 *spec,
                 a,
-                inputs[1].unwrap(),
-                inputs[2].unwrap(),
+                b.unwrap(),
+                c.unwrap(),
                 output,
             )?)),
             Operation::Conv1d(spec) => Forward::Conv1d(Box::new(cuda::Conv1dPlan::new(
                 &self.0,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Conv2d(spec) => Forward::Conv2d(Box::new(cuda::Conv2dPlan::new(
                 &self.0,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::ConvTranspose1d(spec) => Forward::ConvTranspose1d(Box::new(
-                cuda::ConvTranspose1dPlan::new(&self.0, *spec, a, inputs[1].unwrap(), output)?,
+                cuda::ConvTranspose1dPlan::new(&self.0, *spec, a, b.unwrap(), output)?,
             )),
             Operation::ConvTranspose2d(spec) => Forward::ConvTranspose2d(Box::new(
-                cuda::ConvTranspose2dPlan::new(&self.0, *spec, a, inputs[1].unwrap(), output)?,
+                cuda::ConvTranspose2dPlan::new(&self.0, *spec, a, b.unwrap(), output)?,
             )),
             Operation::Stft { spec, window } => Forward::Stft(Box::new(
                 cuda::StftPlan::with_window_slice(&self.0, *spec, window.as_deref(), a, output)?,
@@ -246,20 +267,45 @@ impl Backend for Gpu {
                 &self.0,
                 spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
+            Operation::Cast(spec) => {
+                Forward::Cast(Box::new(cuda::CastPlan::new(&self.0, *spec, a, output)?))
+            }
+            Operation::ComplexConj | Operation::ComplexBinary(_) | Operation::ComplexAbs { .. } => {
+                return Err(invalid(
+                    "the strict FP32 CUDA tape does not support Complex64 operations",
+                ));
+            }
+            Operation::Embedding(_)
+            | Operation::IndexSelect(_)
+            | Operation::Gather(_)
+            | Operation::ScatterAdd(_) => {
+                return Err(invalid(
+                    "indexing operations require cuda::TypedTape (auxiliary index leaves)",
+                ));
+            }
         })
     }
     fn backward_plan(
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<&Layout>; 3],
-        upstream: &Layout,
-        output: &Layout,
+        inputs: [Option<(&Layout, DType)>; 3],
+        upstream: (&Layout, DType),
+        output: (&Layout, DType),
     ) -> Result<Backward> {
-        let a = inputs[0].unwrap();
+        require_f32_dtype(upstream.1)?;
+        require_f32_dtype(output.1)?;
+        for entry in inputs.iter().flatten() {
+            require_f32_dtype(entry.1)?;
+        }
+        let a = inputs[0].unwrap().0;
+        let b = inputs[1].map(|(l, _)| l);
+        let c = inputs[2].map(|(l, _)| l);
+        let upstream = upstream.0;
+        let output = output.0;
         let side = if operand == 0 {
             BinaryOperand::Left
         } else {
@@ -274,7 +320,7 @@ impl Backend for Gpu {
                 *op,
                 side,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -285,7 +331,7 @@ impl Backend for Gpu {
                 &self.0,
                 side,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -294,7 +340,7 @@ impl Backend for Gpu {
                 side,
                 spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -309,8 +355,8 @@ impl Backend for Gpu {
                     sdpa_op,
                     *spec,
                     a,
-                    inputs[1].unwrap(),
-                    inputs[2].unwrap(),
+                    b.unwrap(),
+                    c.unwrap(),
                     upstream,
                     output,
                 )?))
@@ -320,7 +366,7 @@ impl Backend for Gpu {
                 side,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -329,7 +375,7 @@ impl Backend for Gpu {
                 side,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -339,7 +385,7 @@ impl Backend for Gpu {
                     side,
                     *spec,
                     a,
-                    inputs[1].unwrap(),
+                    b.unwrap(),
                     upstream,
                     output,
                 )?))
@@ -350,7 +396,7 @@ impl Backend for Gpu {
                     side,
                     *spec,
                     a,
-                    inputs[1].unwrap(),
+                    b.unwrap(),
                     upstream,
                     output,
                 )?))
@@ -397,6 +443,22 @@ impl Backend for Gpu {
             Operation::Cat(spec) => Backward::Cat(Box::new(cuda::CatBackward::new(
                 &self.0, side, spec, upstream, output,
             )?)),
+            Operation::Cast(spec) => Backward::Cast(Box::new(cuda::CastBackward::new(
+                &self.0, *spec, upstream, output,
+            )?)),
+            Operation::ComplexConj | Operation::ComplexBinary(_) | Operation::ComplexAbs { .. } => {
+                return Err(invalid(
+                    "the strict FP32 CUDA tape does not support Complex64 operations",
+                ));
+            }
+            Operation::Embedding(_)
+            | Operation::IndexSelect(_)
+            | Operation::Gather(_)
+            | Operation::ScatterAdd(_) => {
+                return Err(invalid(
+                    "indexing operations require cuda::TypedTape (auxiliary index leaves)",
+                ));
+            }
         })
     }
     fn dependencies(plan: &Backward) -> [bool; 3] {
@@ -418,6 +480,7 @@ impl Backend for Gpu {
             Backward::Rope(p) => [p.input_required(), false, false],
             Backward::Pad(p) => [p.input_required(), false, false],
             Backward::Cat(p) => pad(p.input_dependencies()),
+            Backward::Cast(p) => [p.input_required(), false, false],
         }
     }
     fn forward_memory(plan: &Forward) -> PlanMemory {
@@ -504,6 +567,7 @@ impl Backend for Gpu {
                 p.host_metadata_bytes(),
                 p.shared_memory_bytes_per_block(),
             ),
+            Forward::Cast(p) => memory(p.workspace_bytes(), p.host_metadata_bytes(), 0),
         }
     }
     fn backward_memory(plan: &Backward) -> PlanMemory {
@@ -598,6 +662,7 @@ impl Backend for Gpu {
                 p.host_metadata_bytes(),
                 p.shared_memory_bytes_per_block(),
             ),
+            Backward::Cast(p) => memory(p.workspace_bytes(), p.host_metadata_bytes(), 0),
         }
     }
     fn project_memory(plan: &cuda::ViewBackward) -> PlanMemory {
@@ -613,8 +678,10 @@ impl Backend for Gpu {
         base: &Shape,
         view: &Layout,
         upstream: &Layout,
+        dtype: DType,
         limit: usize,
     ) -> Result<cuda::ViewBackward> {
+        require_f32_dtype(dtype)?;
         cuda::ViewBackward::new(&self.0, base.dims(), view, upstream, limit)
     }
     fn forward(
@@ -655,6 +722,11 @@ impl Backend for Gpu {
             Forward::Rope(p) => p.run(a.as_ref().unwrap(), &mut out),
             Forward::Pad(p) => p.run(a.as_ref().unwrap(), &mut out),
             Forward::Cat(p) => p.run(a.as_ref().unwrap(), b.as_ref().unwrap(), &mut out),
+            Forward::Cast(p) => {
+                let src = DeviceTypedView::F32(a.unwrap());
+                let mut dst = DeviceTypedViewMut::F32(out);
+                p.run(&src, &mut dst)
+            }
         }
     }
     fn backward(
@@ -689,11 +761,16 @@ impl Backend for Gpu {
             Backward::Rope(p) => p.run(&dy, &mut out, mode),
             Backward::Pad(p) => p.run(&dy, &mut out, mode),
             Backward::Cat(p) => p.run(&dy, &mut out, mode),
+            Backward::Cast(p) => {
+                let up = DeviceTypedView::F32(dy);
+                let mut dst = DeviceTypedViewMut::F32(out);
+                p.run(&up, &mut dst, mode)
+            }
         }
     }
     fn project(
         &self,
-        plan: &cuda::ViewBackward,
+        plan: &mut cuda::ViewBackward,
         upstream: Read<'_, DeviceTensor>,
         output: &mut DeviceTensor,
         mode: GradientMode,
@@ -744,18 +821,141 @@ impl Drop for CaptureGuard {
     }
 }
 
-struct CudaFusedPlan {
-    _cuda: Cuda,
-    handle: NonNull<c_void>,
-    scratch: *mut f32,
-    plan: FusedStepPlan,
-    topology: LaunchTopology,
-    updated_in_region: Vec<bool>,
+pub(super) struct CudaFusedPlan {
+    pub(super) _cuda: Cuda,
+    pub(super) handle: NonNull<c_void>,
+    pub(super) scratch: *mut f32,
+    pub(super) plan: FusedStepPlan,
+    pub(super) topology: LaunchTopology,
+    pub(super) updated_in_region: Vec<bool>,
 }
 impl Drop for CudaFusedPlan {
     fn drop(&mut self) {
         // SAFETY: sole owner of handle; retains live CUDA session; native synchronizes before unload.
         unsafe { fa_cuda_nvrtc_destroy(self.handle.as_ptr()) }
+    }
+}
+
+impl CudaFusedPlan {
+    pub(super) fn try_compile(
+        cuda: &Cuda,
+        plan: FusedStepPlan,
+        updated_in_region: Vec<bool>,
+    ) -> Result<Option<Self>> {
+        if plan.region.exts.len() > 16 {
+            return Ok(None);
+        }
+        // SAFETY: side-effect-free availability probe via dlopen/dlsym once_flag.
+        if unsafe { fa_cuda_nvrtc_available() } == 0 {
+            return Ok(None);
+        }
+        let generated = emit_cuda_fused_source(&plan);
+        let src_c = CString::new(generated.source)
+            .map_err(|_| invalid("generated CUDA source contains NUL"))?;
+        let main_c = CString::new(generated.main_name)
+            .map_err(|_| invalid("generated kernel name contains NUL"))?;
+        let fin_c = CString::new(generated.fin_name)
+            .map_err(|_| invalid("generated finalize name contains NUL"))?;
+        let mut raw_handle = std::ptr::null_mut();
+        let mut scratch_ptr = std::ptr::null_mut();
+        let ctx = cuda.session.ptr();
+        // SAFETY: live CUDA context and NUL-terminated strings; native owns returned handle & scratch.
+        let code = unsafe {
+            fa_cuda_nvrtc_compile(
+                ctx,
+                src_c.as_ptr(),
+                main_c.as_ptr(),
+                fin_c.as_ptr(),
+                generated.scratch_bytes,
+                &mut raw_handle,
+                &mut scratch_ptr,
+            )
+        };
+        if code != 0 {
+            return super::check(code).map(|()| None);
+        }
+        let handle = super::nonnull(raw_handle)?;
+        Ok(Some(Self {
+            _cuda: cuda.clone(),
+            handle,
+            scratch: scratch_ptr,
+            plan,
+            topology: generated.topology,
+            updated_in_region,
+        }))
+    }
+
+    /// Launch the compiled main (and optional finalize) NVRTC kernels on the plan's stream.
+    ///
+    /// # Safety
+    /// Caller must ensure every pointer in `ext_ptrs`, `grad_ptrs`, and `seed_ptr` is valid for
+    /// this plan's CUDA session, matches the compiled kernel signature & dtypes, and respects
+    /// exclusive writability of updated leaves/gradients.
+    pub(super) unsafe fn launch(
+        &self,
+        ext_ptrs: &[*mut c_void],
+        grad_ptrs: &[*mut c_void],
+        seed_ptr: *mut c_void,
+        rate: f32,
+    ) -> Result<()> {
+        let mut ptr_storage = [std::ptr::null_mut::<c_void>(); 40];
+        let mut n_ptrs = 0usize;
+        for &ptr in ext_ptrs {
+            ptr_storage[n_ptrs] = ptr;
+            n_ptrs += 1;
+        }
+        for &ptr in grad_ptrs {
+            ptr_storage[n_ptrs] = ptr;
+            n_ptrs += 1;
+        }
+        ptr_storage[n_ptrs] = seed_ptr;
+        let seed_idx = n_ptrs;
+        n_ptrs += 1;
+        let mut rate_arg = rate;
+        let (main_grid, main_block, has_fin, with_scratch) = match self.topology {
+            LaunchTopology::BarrierTailOnly { grid, block } => (grid, block, false, false),
+            LaunchTopology::SingleBlockAll { block, .. } => (1, block, false, false),
+            LaunchTopology::BlockPerGroup {
+                grid,
+                block,
+                has_finalize,
+                ..
+            }
+            | LaunchTopology::WarpPerGroup {
+                grid,
+                block,
+                has_finalize,
+                ..
+            } => (grid, block, has_finalize, has_finalize),
+            LaunchTopology::SplitBlocksPerGroup { grid, block, .. } => (grid, block, true, true),
+        };
+        let scratch_idx = n_ptrs;
+        if with_scratch {
+            ptr_storage[n_ptrs] = self.scratch.cast();
+        }
+        let mut params = [std::ptr::null_mut::<c_void>(); 40];
+        let mut n_params = 0usize;
+        for slot in ptr_storage.iter_mut().take(seed_idx + 1) {
+            params[n_params] = (slot as *mut *mut c_void).cast();
+            n_params += 1;
+        }
+        params[n_params] = (&mut rate_arg as *mut f32).cast();
+        n_params += 1;
+        if with_scratch {
+            params[n_params] = (&mut ptr_storage[scratch_idx] as *mut *mut c_void).cast();
+        }
+        let handle_ptr = self.handle.as_ptr();
+        // SAFETY: caller upheld pointer/session/aliasing invariants for main kernel launch.
+        super::check(unsafe {
+            fa_cuda_nvrtc_launch(handle_ptr, main_grid, main_block, 0, params.as_mut_ptr(), 0)
+        })?;
+        if has_fin {
+            // SAFETY: finalize kernel executes on the same stream after main_fn with matching args.
+            super::check(unsafe {
+                fa_cuda_nvrtc_launch(handle_ptr, 1, 256, 0, params.as_mut_ptr(), 1)
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -820,42 +1020,9 @@ impl Tape {
         let sel = self.core.select_updated_slots(leaves)?.to_vec();
         self.fused = None;
         self.fused_checked = true;
-        // SAFETY: side-effect-free availability probe via dlopen/dlsym once_flag.
-        if unsafe { fa_cuda_nvrtc_available() } == 0 {
-            return Ok(());
-        }
         let Some(plan) = self.core.analyze_fusion(&sel) else {
             return Ok(());
         };
-        if plan.region.exts.len() > 16 {
-            return Ok(());
-        }
-        let generated = emit_cuda_fused_source(&plan);
-        let src_c = CString::new(generated.source)
-            .map_err(|_| invalid("generated CUDA source contains NUL"))?;
-        let main_c = CString::new(generated.main_name)
-            .map_err(|_| invalid("generated kernel name contains NUL"))?;
-        let fin_c = CString::new(generated.fin_name)
-            .map_err(|_| invalid("generated finalize name contains NUL"))?;
-        let mut raw_handle = std::ptr::null_mut();
-        let mut scratch_ptr = std::ptr::null_mut();
-        let ctx = self.core.backend().0.session.ptr();
-        // SAFETY: live CUDA context and NUL-terminated strings; native owns returned handle & scratch.
-        let code = unsafe {
-            fa_cuda_nvrtc_compile(
-                ctx,
-                src_c.as_ptr(),
-                main_c.as_ptr(),
-                fin_c.as_ptr(),
-                generated.scratch_bytes,
-                &mut raw_handle,
-                &mut scratch_ptr,
-            )
-        };
-        if code != 0 {
-            return super::check(code);
-        }
-        let handle = super::nonnull(raw_handle)?;
         let mut updated_in_region = vec![false; sel.len()];
         for ext in &plan.region.exts {
             if ext.update_sgd {
@@ -864,14 +1031,7 @@ impl Tape {
                 }
             }
         }
-        self.fused = Some(CudaFusedPlan {
-            _cuda: self.core.backend().0.clone(),
-            handle,
-            scratch: scratch_ptr,
-            plan,
-            topology: generated.topology,
-            updated_in_region,
-        });
+        self.fused = CudaFusedPlan::try_compile(&self.core.backend().0, plan, updated_in_region)?;
         Ok(())
     }
 
@@ -899,63 +1059,24 @@ impl Tape {
                     ext_ptrs[i] = r.read().cast_mut().cast();
                 }
             }
-            let mut ptr_storage = [std::ptr::null_mut::<c_void>(); 40];
-            let mut n_ptrs = 0usize;
-            for ptr in ext_ptrs.iter().take(region.exts.len()) {
-                ptr_storage[n_ptrs] = *ptr;
-                n_ptrs += 1;
-            }
+            let mut grad_ptrs = [std::ptr::null_mut::<c_void>(); 16];
+            let mut n_grads = 0usize;
             for ext in &region.exts {
                 if let Some(slot) = ext.grad_slot {
-                    ptr_storage[n_ptrs] = self.core.gradient_mut(slot).write().cast();
-                    n_ptrs += 1;
+                    grad_ptrs[n_grads] = self.core.gradient_mut(slot).write().cast();
+                    n_grads += 1;
                 }
             }
-            ptr_storage[n_ptrs] = seeds[region.seed_root_pos].tensor.read().cast_mut().cast();
-            let seed_idx = n_ptrs;
-            n_ptrs += 1;
-            let mut rate_arg = rate;
-            let (main_grid, main_block, has_fin, with_scratch) = match fused.topology {
-                LaunchTopology::BarrierTailOnly { grid, block } => (grid, block, false, false),
-                LaunchTopology::SingleBlockAll { block, .. } => (1, block, false, false),
-                LaunchTopology::WarpPerGroup {
-                    grid,
-                    block,
-                    has_finalize,
-                    ..
-                } => (grid, block, has_finalize, has_finalize),
-                LaunchTopology::SplitBlocksPerGroup { grid, block, .. } => {
-                    (grid, block, true, true)
-                }
-            };
-            let scratch_idx = n_ptrs;
-            if with_scratch {
-                ptr_storage[n_ptrs] = fused.scratch.cast();
-                n_ptrs += 1;
-            }
-            let _ = n_ptrs;
-            let mut params = [std::ptr::null_mut::<c_void>(); 40];
-            let mut n_params = 0usize;
-            for slot in ptr_storage.iter_mut().take(seed_idx + 1) {
-                params[n_params] = (slot as *mut *mut c_void).cast();
-                n_params += 1;
-            }
-            params[n_params] = (&mut rate_arg as *mut f32).cast();
-            n_params += 1;
-            if with_scratch {
-                params[n_params] = (&mut ptr_storage[scratch_idx] as *mut *mut c_void).cast();
-            }
-            let handle_ptr = fused.handle.as_ptr();
+            let seed_ptr = seeds[region.seed_root_pos].tensor.read().cast_mut().cast();
             // SAFETY: all input/gradient/parameter/seed/scratch pointers are validated for this
             // live CUDA session and match the compiled kernel signature; versions were advanced.
-            super::check(unsafe {
-                fa_cuda_nvrtc_launch(handle_ptr, main_grid, main_block, 0, params.as_mut_ptr(), 0)
-            })?;
-            if has_fin {
-                // SAFETY: finalize kernel executes on the same stream after main_fn with matching args.
-                super::check(unsafe {
-                    fa_cuda_nvrtc_launch(handle_ptr, 1, 256, 0, params.as_mut_ptr(), 1)
-                })?;
+            unsafe {
+                fused.launch(
+                    &ext_ptrs[..region.exts.len()],
+                    &grad_ptrs[..n_grads],
+                    seed_ptr,
+                    rate,
+                )?;
             }
             if let Some(last_step) = barrier_step {
                 let fused = self.fused.as_ref().unwrap();
@@ -1175,62 +1296,23 @@ impl Tape {
                 let r = self.core.value_owner(ext.owner_root).read()?;
                 ext_ptrs[i] = r.read().cast_mut().cast();
             }
-            let mut ptr_storage = [std::ptr::null_mut::<c_void>(); 40];
-            let mut n_ptrs = 0usize;
-            for ptr in ext_ptrs.iter().take(region.exts.len()) {
-                ptr_storage[n_ptrs] = *ptr;
-                n_ptrs += 1;
-            }
+            let mut grad_ptrs = [std::ptr::null_mut::<c_void>(); 16];
+            let mut n_grads = 0usize;
             for ext in &region.exts {
                 if let Some(slot) = ext.grad_slot {
-                    ptr_storage[n_ptrs] = self.core.gradient_mut(slot).write().cast();
-                    n_ptrs += 1;
+                    grad_ptrs[n_grads] = self.core.gradient_mut(slot).write().cast();
+                    n_grads += 1;
                 }
             }
-            ptr_storage[n_ptrs] = seeds[region.seed_root_pos].tensor.read().cast_mut().cast();
-            let seed_idx = n_ptrs;
-            n_ptrs += 1;
-            let mut rate_arg = 0.0f32;
-            let (main_grid, main_block, has_fin, with_scratch) = match fused.topology {
-                LaunchTopology::BarrierTailOnly { grid, block } => (grid, block, false, false),
-                LaunchTopology::SingleBlockAll { block, .. } => (1, block, false, false),
-                LaunchTopology::WarpPerGroup {
-                    grid,
-                    block,
-                    has_finalize,
-                    ..
-                } => (grid, block, has_finalize, has_finalize),
-                LaunchTopology::SplitBlocksPerGroup { grid, block, .. } => {
-                    (grid, block, true, true)
-                }
-            };
-            let scratch_idx = n_ptrs;
-            if with_scratch {
-                ptr_storage[n_ptrs] = fused.scratch.cast();
-                n_ptrs += 1;
-            }
-            let _ = n_ptrs;
-            let mut params = [std::ptr::null_mut::<c_void>(); 40];
-            let mut n_params = 0usize;
-            for slot in ptr_storage.iter_mut().take(seed_idx + 1) {
-                params[n_params] = (slot as *mut *mut c_void).cast();
-                n_params += 1;
-            }
-            params[n_params] = (&mut rate_arg as *mut f32).cast();
-            n_params += 1;
-            if with_scratch {
-                params[n_params] = (&mut ptr_storage[scratch_idx] as *mut *mut c_void).cast();
-            }
-            let handle_ptr = fused.handle.as_ptr();
+            let seed_ptr = seeds[region.seed_root_pos].tensor.read().cast_mut().cast();
             // SAFETY: all pointers validated for live CUDA session; fused kernel writes gradients only.
-            super::check(unsafe {
-                fa_cuda_nvrtc_launch(handle_ptr, main_grid, main_block, 0, params.as_mut_ptr(), 0)
-            })?;
-            if has_fin {
-                // SAFETY: finalize kernel executes on the same stream after main_fn with matching args.
-                super::check(unsafe {
-                    fa_cuda_nvrtc_launch(handle_ptr, 1, 256, 0, params.as_mut_ptr(), 1)
-                })?;
+            unsafe {
+                fused.launch(
+                    &ext_ptrs[..region.exts.len()],
+                    &grad_ptrs[..n_grads],
+                    seed_ptr,
+                    0.0,
+                )?;
             }
             if let Some(last_step) = barrier_step {
                 let fused = self.fused.as_ref().unwrap();

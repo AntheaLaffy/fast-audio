@@ -115,17 +115,17 @@ source hashes. The GPU check requests the existing deterministic convolution pol
 This is a single numerical regression per host, without a new cross-process
 repeatability or performance claim.
 
-- [Intel complete-graph check](../benchmarks/results/2026-10-17-layout-views-mkl-validation/validation.json).
-- [NVIDIA complete-graph check](../benchmarks/results/2026-10-17-layout-views-cudnn-validation/validation.json).
-- [Evidence assessment](../benchmarks/results/2026-10-18-layout-views-assessment.json)
-  and [assessment runner](../benchmarks/results/2026-10-18-layout-views-assessment.py).
-- [Completed Intel recovery](../benchmarks/results/2026-10-18-layout-recovery-intel-corrected.json)
-  and [NVIDIA recovery](../benchmarks/results/2026-10-18-layout-recovery-nvidia.json).
+- Intel complete-graph check (historical raw artifact removed 2026-12-22).
+- NVIDIA complete-graph check (historical raw artifact removed 2026-12-22).
+- Evidence assessment (historical raw artifact removed 2026-12-22)
+  and assessment runner (historical raw artifact removed 2026-12-22).
+- Completed Intel recovery (historical raw artifact removed 2026-12-22)
+  and NVIDIA recovery (historical raw artifact removed 2026-12-22).
 
 The isolated restored trees pass 37/48 release tests, three doctests and nineteen
 Python tests per host. Intel's first recovery runner incorrectly resolved the
 virtualenv Python symlink to its base interpreter and failed to import Torch; that
-[failed receipt](../benchmarks/results/2026-10-18-layout-recovery-intel.json) and
+failed receipt (historical raw artifact removed 2026-12-22) and
 runner version remain preserved in `610054c`. The correction keeps the requested
 entry point and completes Python checks while retaining the already verified Rust
 result. No model-collection command was repeated to replace an outcome.

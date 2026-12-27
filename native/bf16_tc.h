@@ -297,9 +297,381 @@ int fa_cuda_grad_scaler_create(
 
 void fa_cuda_grad_scaler_destroy(Context *ctx, void *scaler);
 int fa_cuda_grad_scaler_reset(Context *ctx, void *scaler);
+int fa_cuda_grad_scaler_prepare_step(Context *ctx, void *scaler, float *seed_f32_out);
+int fa_cuda_grad_scaler_ptrs(void *scaler, uint32_t **out_found_inf_ptr, const float **out_inv_scale_ptr);
 int fa_cuda_grad_scaler_unscale_check(Context *ctx, void *scaler, uint64_t n, float *grad_f32);
 int fa_cuda_grad_scaler_update(Context *ctx, void *scaler);
 int fa_cuda_grad_scaler_read_state(Context *ctx, void *scaler, float *out_scale, uint32_t *out_found_inf);
+int fa_cuda_grad_scaler_read_state_full(
+    Context *ctx,
+    void *scaler,
+    float *out_scale,
+    int32_t *out_growth_tracker,
+    uint32_t *out_found_inf,
+    uint64_t *out_overflow_count);
+int fa_cuda_grad_scaler_set_state(
+    Context *ctx,
+    void *scaler,
+    float scale,
+    int32_t growth_tracker,
+    uint64_t overflow_count);
 const uint32_t *fa_cuda_grad_scaler_found_inf_ptr(void *scaler);
+
+// Dense vectorized BF16 unary forward/backward (`op` matches `UnaryOp` repr 0..=11).
+// `x` may be null for `op == 0` (Neg) backward.
+int fa_cuda_bf16_unary_fwd(
+    Context *ctx,
+    int op,
+    uint64_t n,
+    const uint16_t *x,
+    uint16_t *y);
+
+int fa_cuda_bf16_unary_bwd(
+    Context *ctx,
+    int op,
+    uint64_t n,
+    const uint16_t *x,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+// Dense or single-axis broadcast (`b_len > 0` => `b[(i / b_inner_stride) % b_len]`) vectorized BF16 binary op.
+// `op` matches `BinaryOp` repr 0..=3 (Add, Sub, Mul, Div). For backward, `a`/`b` may be null
+// when unused by the operation's derivative; `operand == 1` requires `b_len == 0`.
+int fa_cuda_bf16_binary_fwd(
+    Context *ctx,
+    int op,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *a,
+    const uint16_t *b,
+    uint16_t *out);
+
+int fa_cuda_bf16_binary_bwd(
+    Context *ctx,
+    int op,
+    int operand,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *a,
+    const uint16_t *b,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+// Vectorized BF16 broadcast-bias Add backward reduction:
+// Reduces `dy[outer, b_len, inner_stride]` over `outer` and `inner_stride` into `db[b_len]`.
+int fa_cuda_bf16_add_bias_bwd(
+    Context *ctx,
+    uint64_t outer,
+    uint64_t b_len,
+    uint64_t inner_stride,
+    const uint16_t *dy,
+    uint16_t *db,
+    int accumulate);
+
+// Vectorized split-pointer BF16 SwiGLU (`out = silu(g) * u`) forward and fused `(dg, du)` backward.
+int fa_cuda_bf16_swiglu_split_fwd(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *g,
+    const uint16_t *u,
+    uint16_t *out);
+
+int fa_cuda_bf16_swiglu_split_bwd(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *g,
+    const uint16_t *u,
+    const uint16_t *dm,
+    uint16_t *dg_opt,
+    uint16_t *du_opt,
+    int acc_g,
+    int acc_u);
+
+// Vectorized BF16 fused BiasAdd + SiLU (`out = silu(x + b[(i / inner_stride) % b_len])`) forward & backward.
+int fa_cuda_bf16_bias_silu_fwd(
+    Context *ctx,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *x,
+    const uint16_t *b,
+    uint16_t *out);
+
+int fa_cuda_bf16_bias_silu_bwd_dx(
+    Context *ctx,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *x,
+    const uint16_t *b,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+int fa_cuda_bf16_bias_silu_bwd_db(
+    Context *ctx,
+    uint64_t outer,
+    uint64_t b_len,
+    uint64_t inner_stride,
+    const uint16_t *x,
+    const uint16_t *b,
+    const uint16_t *dy,
+    uint16_t *db,
+    int accumulate);
+
+// Matching FP16 (__half) kernel entry points (shared HalfTraits<T> implementations).
+int fa_cuda_f16_rmsnorm_fwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    float eps,
+    const uint16_t *x,
+    const uint16_t *weight_opt,
+    uint16_t *y,
+    float *inv_rms_opt);
+
+int fa_cuda_f16_residual_rmsnorm_fwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    float eps,
+    const uint16_t *a,
+    const uint16_t *b,
+    const uint16_t *weight_opt,
+    uint16_t *residual_out,
+    uint16_t *y,
+    float *inv_rms_opt);
+
+int fa_cuda_f16_rmsnorm_bwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    float eps,
+    const uint16_t *x,
+    const uint16_t *weight_opt,
+    const float *inv_rms_opt,
+    const uint16_t *dy,
+    uint16_t *dx,
+    float *dweight_opt,
+    float *dweight_partials_scratch,
+    int accumulate_dx,
+    int accumulate_dw);
+
+int fa_cuda_f16_layernorm_fwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    float eps,
+    const uint16_t *x,
+    uint16_t *y);
+
+int fa_cuda_f16_layernorm_bwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    float eps,
+    const uint16_t *x,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+int fa_cuda_f16_softmax_fwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    const uint16_t *x,
+    uint16_t *y);
+
+int fa_cuda_f16_softmax_bwd(
+    Context *ctx,
+    uint64_t rows,
+    uint64_t cols,
+    const uint16_t *y,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+int fa_cuda_f16_unary_fwd(
+    Context *ctx,
+    int op,
+    uint64_t n,
+    const uint16_t *x,
+    uint16_t *y);
+
+int fa_cuda_f16_unary_bwd(
+    Context *ctx,
+    int op,
+    uint64_t n,
+    const uint16_t *x,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+int fa_cuda_f16_binary_fwd(
+    Context *ctx,
+    int op,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *a,
+    const uint16_t *b,
+    uint16_t *out);
+
+int fa_cuda_f16_binary_bwd(
+    Context *ctx,
+    int op,
+    int operand,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *a,
+    const uint16_t *b,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+int fa_cuda_f16_add_bias_bwd(
+    Context *ctx,
+    uint64_t outer,
+    uint64_t b_len,
+    uint64_t inner_stride,
+    const uint16_t *dy,
+    uint16_t *db,
+    int accumulate);
+
+int fa_cuda_f16_swiglu_split_fwd(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *g,
+    const uint16_t *u,
+    uint16_t *out);
+
+int fa_cuda_f16_swiglu_split_bwd(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *g,
+    const uint16_t *u,
+    const uint16_t *dm,
+    uint16_t *dg_opt,
+    uint16_t *du_opt,
+    int acc_g,
+    int acc_u);
+
+int fa_cuda_f16_bias_silu_fwd(
+    Context *ctx,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *x,
+    const uint16_t *b,
+    uint16_t *out);
+
+int fa_cuda_f16_bias_silu_bwd_dx(
+    Context *ctx,
+    uint64_t n,
+    uint64_t b_len,
+    uint64_t b_inner_stride,
+    const uint16_t *x,
+    const uint16_t *b,
+    const uint16_t *dy,
+    uint16_t *dx,
+    int accumulate);
+
+int fa_cuda_f16_bias_silu_bwd_db(
+    Context *ctx,
+    uint64_t outer,
+    uint64_t b_len,
+    uint64_t inner_stride,
+    const uint16_t *x,
+    const uint16_t *b,
+    const uint16_t *dy,
+    uint16_t *db,
+    int accumulate);
+
+// Fused exact-rounding half-precision Square(x [or a - b]) -> Cast(F32) -> Reduce(Sum/Mean)
+// forward and backward (zero extra workspace; uses ctx->reduce_scratch).
+int fa_cuda_bf16_square_reduce_fwd(
+    Context *ctx,
+    uint64_t n,
+    int mean,
+    const uint16_t *a,
+    const uint16_t *b_opt,
+    float *out_scalar_f32);
+
+int fa_cuda_f16_square_reduce_fwd(
+    Context *ctx,
+    uint64_t n,
+    int mean,
+    const uint16_t *a,
+    const uint16_t *b_opt,
+    float *out_scalar_f32);
+
+int fa_cuda_bf16_square_reduce_bwd(
+    Context *ctx,
+    uint64_t n,
+    int mean,
+    const uint16_t *a,
+    const uint16_t *b_opt,
+    const float *dy_scalar_f32,
+    uint16_t *da_opt,
+    uint16_t *db_opt,
+    int acc_a,
+    int acc_b);
+
+int fa_cuda_f16_square_reduce_bwd(
+    Context *ctx,
+    uint64_t n,
+    int mean,
+    const uint16_t *a,
+    const uint16_t *b_opt,
+    const float *dy_scalar_f32,
+    uint16_t *da_opt,
+    uint16_t *db_opt,
+    int acc_a,
+    int acc_b);
+
+// Multi-stage GradScaler-aware AdamW entry points (implemented in native/training.cu).
+int fa_cuda_adamw_grad_norm_multi_typed(
+    Context *ctx,
+    uint32_t num_params,
+    const void *dev_descs,
+    uint32_t total_blocks,
+    void *ctrl,
+    uint32_t *found_inf_opt,
+    const float *inv_scale_opt,
+    int compute_norm);
+
+int fa_cuda_adamw_finalize_and_prepare(
+    Context *ctx,
+    void *ctrl,
+    uint64_t total_partials,
+    float max_grad_norm,
+    int use_grad_norm,
+    const uint32_t *found_inf_opt,
+    const float *inv_scale_opt,
+    float beta1,
+    float beta2,
+    float weight_decay);
+
+int fa_cuda_adamw_read_step(Context *ctx, void *ctrl, uint64_t *out_step);
+
+// Bit-exact Straight-Through Estimator pass: out = half(ze + half(zq - ze))
+int fa_cuda_bf16_ste_pass_fwd(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *ze,
+    const uint16_t *zq,
+    uint16_t *out);
+
+int fa_cuda_f16_ste_pass_fwd(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *ze,
+    const uint16_t *zq,
+    uint16_t *out);
 
 } // extern "C"

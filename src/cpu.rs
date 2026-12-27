@@ -1,7 +1,13 @@
 //! CPU execution with caller-owned outputs and plan-owned scratch storage.
 pub use crate::adjoint::ViewBackward;
 pub use crate::autograd::host::Tape;
+pub use crate::autograd::typed_host::TypedTape;
 pub use crate::bmm::{BatchedMatmulBackward, BatchedMatmulPlan};
+pub use crate::cast::{CastBackward, CastPlan};
+pub use crate::complex::{
+    ComplexAbsBackward, ComplexAbsPlan, ComplexBinaryBackward, ComplexBinaryOp, ComplexBinaryPlan,
+    ComplexConjBackward, ComplexConjPlan,
+};
 pub use crate::conv::{
     Conv1dBackward, Conv1dPlan, Conv2dBackward, Conv2dPlan, ConvTranspose1dBackward,
     ConvTranspose1dPlan, ConvTranspose2dBackward, ConvTranspose2dPlan,
@@ -12,10 +18,14 @@ pub use crate::dropout::{DropoutBackward, DropoutPlan};
 pub use crate::embedding::{EmbeddingBackward, EmbeddingPlan};
 pub use crate::graph::host::Graph;
 pub use crate::gru::Gru;
+pub use crate::indexing::{
+    GatherBackward, GatherPlan, IndexSelectBackward, IndexSelectPlan, ScatterAddBackward,
+    ScatterAddPlan,
+};
 pub use crate::loss::{CrossEntropyBackward, CrossEntropyPlan};
 pub use crate::matmul::{MatmulBackward, MatmulPlan};
 pub use crate::norm::{NormBackward, NormPlan};
-pub use crate::optim::CpuAdamW as AdamW;
+pub use crate::optim::{CpuAdamW as AdamW, CpuGradScaler as GradScaler};
 pub use crate::pointwise::{BinaryPlan, UnaryPlan};
 pub use crate::pointwise_backward::{BinaryBackward, UnaryBackward};
 pub use crate::reduce::{ReduceBackward, ReducePlan};
@@ -651,6 +661,7 @@ impl Istft {
                 input.data_mut().copy_from_slice(spectrum.data());
                 for frame in input.data_mut().chunks_exact_mut(s.bins() * 2) {
                     frame[1] = 0.0;
+                    #[allow(clippy::manual_is_multiple_of)]
                     if s.fft_size % 2 == 0 {
                         frame[2 * (s.bins() - 1) + 1] = 0.0;
                     }

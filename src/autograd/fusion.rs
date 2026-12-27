@@ -1,5 +1,5 @@
 use super::{DefinitionGraph, Kind, Operation};
-use crate::{BinaryOp, Layout, ReduceOp, UnaryOp};
+use crate::{BinaryOp, ComplexBinaryOp, DType, Layout, ReduceOp, UnaryOp};
 
 #[derive(Clone, Debug)]
 pub(crate) struct AffineMap {
@@ -35,6 +35,8 @@ pub(crate) enum ExtRole {
 #[derive(Clone, Debug)]
 pub(crate) struct ExtInput {
     pub owner_root: usize,
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    pub dtype: DType,
     pub grad_slot: Option<usize>,
     pub param_len: usize,
     pub update_sgd: bool,
@@ -57,6 +59,30 @@ pub(crate) enum FwdInstr {
         lhs: usize,
         rhs: usize,
     },
+    Cast {
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        src: usize,
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        dst_dtype: DType,
+    },
+    ComplexConj {
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        src: usize,
+    },
+    ComplexBinary {
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        op: ComplexBinaryOp,
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        lhs: usize,
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        rhs: usize,
+    },
+    ComplexAbs {
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        src: usize,
+        #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+        eps: f32,
+    },
     SmallReduce {
         op: ReduceOp,
         src: usize,
@@ -70,9 +96,13 @@ pub(crate) struct RegionPlan {
     pub k_dim: usize,
     pub loss_op: ReduceOp,
     pub seed_root_pos: usize,
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    pub seed_dtype: DType,
     pub exts: Vec<ExtInput>,
     pub instrs: Vec<FwdInstr>,
     pub is_vec: Vec<bool>,
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    pub is_complex: Vec<bool>,
     pub req_grad: Vec<bool>,
     pub kept_axes: Vec<usize>,
     pub red_axes: Vec<usize>,
@@ -190,7 +220,7 @@ fn affine_from_layout(layout: &Layout, base_rank: usize, k_dim: usize) -> Option
     }
 }
 
-fn is_barrier_op(op: &Operation) -> bool {
+fn is_barrier_op(op: &Operation, allow_mixed: bool) -> bool {
     match op {
         Operation::Matmul
         | Operation::Bmm(_)
@@ -199,25 +229,66 @@ fn is_barrier_op(op: &Operation) -> bool {
         | Operation::Conv2d(_)
         | Operation::ConvTranspose1d(_)
         | Operation::ConvTranspose2d(_)
-        | Operation::Pad(_)
-        | Operation::Cat(_)
         | Operation::Stft { .. }
         | Operation::CenteredStft { .. }
         | Operation::Istft { .. }
         | Operation::Norm(_)
         | Operation::Softmax(_)
-        | Operation::Rope(_) => true,
+        | Operation::Rope(_)
+        | Operation::Pad(_)
+        | Operation::Cat(_)
+        | Operation::Embedding(_)
+        | Operation::IndexSelect(_)
+        | Operation::Gather(_)
+        | Operation::ScatterAdd(_) => true,
+        Operation::Cast(_)
+        | Operation::ComplexConj
+        | Operation::ComplexBinary(_)
+        | Operation::ComplexAbs { .. } => !allow_mixed,
         Operation::Reduce(spec) => spec.operation().requires_input(),
         _ => false,
     }
 }
 
-/// Analyze a prepared training DAG and build a general fused whole-step plan if eligible.
+#[inline]
+fn is_fusion_float_dtype(dt: DType) -> bool {
+    matches!(dt, DType::F32 | DType::Bf16 | DType::F16)
+}
+
+#[inline]
+fn is_fusion_value_dtype(dt: DType, allow_mixed: bool) -> bool {
+    is_fusion_float_dtype(dt) || (allow_mixed && dt == DType::Complex64)
+}
+
+/// Analyze a prepared strict-FP32 training DAG and build a general fused whole-step plan if eligible.
 pub(crate) fn analyze_step_fusion(
     graph: &DefinitionGraph,
     value_gradients: &[Option<usize>],
     updated_slots: &[bool],
 ) -> Option<FusedStepPlan> {
+    analyze_step_fusion_inner(graph, value_gradients, updated_slots, false)
+}
+
+/// Analyze a prepared mixed-precision (`F32`/`Bf16`/`F16`) training DAG and build a fused step
+/// plan (for CUDA `TypedTape`) if eligible.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(crate) fn analyze_mixed_step_fusion(
+    graph: &DefinitionGraph,
+    value_gradients: &[Option<usize>],
+    updated_slots: &[bool],
+) -> Option<FusedStepPlan> {
+    analyze_step_fusion_inner(graph, value_gradients, updated_slots, true)
+}
+
+fn analyze_step_fusion_inner(
+    graph: &DefinitionGraph,
+    value_gradients: &[Option<usize>],
+    updated_slots: &[bool],
+    allow_mixed: bool,
+) -> Option<FusedStepPlan> {
+    if !allow_mixed && graph.values.iter().any(|v| v.dtype != DType::F32) {
+        return None;
+    }
     // 1. Identify single differentiable scalar root (all other roots must be detached).
     let mut active_root = None;
     for (pos, &root) in graph.roots.iter().enumerate() {
@@ -229,10 +300,14 @@ pub(crate) fn analyze_step_fusion(
             if !def.layout.shape().dims().is_empty() || def.layout.offset() != 0 {
                 return None;
             }
+            if allow_mixed && !is_fusion_float_dtype(def.dtype) {
+                return None;
+            }
             active_root = Some((pos, root.index));
         }
     }
     let (seed_root_pos, loss_val_idx) = active_root?;
+    let seed_dtype = graph.values[loss_val_idx].dtype;
     let Kind::Compute {
         operation: Operation::Reduce(loss_spec),
         inputs: [Some(loss_in_idx), None, None],
@@ -253,11 +328,11 @@ pub(crate) fn analyze_step_fusion(
         return None;
     }
 
-    // 2. Partition at the last heavy linear barrier (Matmul/Conv1d/Conv2d), if any.
+    // 2. Partition at the last heavy linear barrier (Matmul/Conv1d/Conv2d/Sdpa/Norm/Softmax/etc.), if any.
     let mut last_barrier_pos = None;
     for (pos, &val_idx) in graph.forward.iter().enumerate() {
         if let Kind::Compute { operation, .. } = &graph.values[val_idx].kind {
-            if is_barrier_op(operation) {
+            if is_barrier_op(operation, allow_mixed) {
                 last_barrier_pos = Some(pos);
             }
         }
@@ -266,7 +341,11 @@ pub(crate) fn analyze_step_fusion(
     let barrier_out_val = last_barrier_pos.map(|p| graph.forward[p]);
     let barrier_out_grad_slot = if let Some(b_val) = barrier_out_val {
         let def = &graph.values[b_val];
-        if !def.requires_grad || !def.layout.is_contiguous() || def.layout.offset() != 0 {
+        if !def.requires_grad
+            || !def.layout.is_contiguous()
+            || def.layout.offset() != 0
+            || (allow_mixed && !is_fusion_value_dtype(def.dtype, allow_mixed))
+        {
             return None;
         }
         Some(value_gradients[def.root]?)
@@ -303,11 +382,20 @@ pub(crate) fn analyze_step_fusion(
         if val_idx == loss_val_idx {
             continue;
         }
-        let Kind::Compute { operation, .. } = &graph.values[val_idx].kind else {
+        let def = &graph.values[val_idx];
+        if allow_mixed && !is_fusion_value_dtype(def.dtype, allow_mixed) {
+            return None;
+        }
+        let Kind::Compute { operation, .. } = &def.kind else {
             return None;
         };
         match operation {
             Operation::Unary(_) | Operation::Binary(_) => {}
+            Operation::Cast(_)
+            | Operation::ComplexConj
+            | Operation::ComplexBinary(_)
+            | Operation::ComplexAbs { .. }
+                if allow_mixed => {}
             Operation::Reduce(spec) => {
                 if spec.operation().requires_input() || small_reduce_val.is_some() {
                     return None;
@@ -426,9 +514,11 @@ pub(crate) fn analyze_step_fusion(
 
     // 4. Lower all region nodes into SSA `FwdInstr`s and external inputs.
     let mut exts: Vec<ExtInput> = Vec::new();
+    let mut ext_load_counts: Vec<usize> = Vec::new();
     let mut val_to_reg: Vec<Option<usize>> = vec![None; graph.values.len()];
     let mut instrs: Vec<FwdInstr> = Vec::new();
     let mut is_vec: Vec<bool> = Vec::new();
+    let mut is_complex: Vec<bool> = Vec::new();
     let mut req_grad: Vec<bool> = Vec::new();
 
     let get_or_load = |inp_idx: usize,
@@ -437,14 +527,20 @@ pub(crate) fn analyze_step_fusion(
                        consumer_dims: &[usize],
                        val_to_reg: &[Option<usize>],
                        exts: &mut Vec<ExtInput>,
+                       ext_load_counts: &mut Vec<usize>,
                        instrs: &mut Vec<FwdInstr>,
                        is_vec: &mut Vec<bool>,
+                       is_complex: &mut Vec<bool>,
                        req_grad: &mut Vec<bool>|
      -> Option<usize> {
         let def = &graph.values[inp_idx];
         let root = def.root;
         // Case 1: internal region compute value (possibly via a view alias)
         if in_region[root] {
+            if !def.requires_grad && graph.values[root].requires_grad {
+                // Detached alias of a differentiable in-region node (e.g. STE): preserve stop-grad.
+                return None;
+            }
             if matches!(def.kind, Kind::Alias(_)) {
                 if !def.layout.is_contiguous() || def.layout.offset() != 0 {
                     // Must match the discovered bijection into `post_view`.
@@ -462,7 +558,14 @@ pub(crate) fn analyze_step_fusion(
             return val_to_reg[root];
         }
         // Case 2: barrier output or external leaf / pre-barrier read-only value
-        let is_barrier_out = barrier_out_val == Some(root);
+        let is_barrier_out = barrier_out_val == Some(root)
+            || (allow_mixed
+                && !matches!(graph.values[root].kind, Kind::Leaf)
+                && def.requires_grad
+                && graph.values[root].layout.is_contiguous()
+                && graph.values[root].layout.offset() == 0
+                && graph.values[root].layout.shape().dims() == domain.as_slice()
+                && is_fusion_value_dtype(graph.values[root].dtype, allow_mixed));
         if !is_barrier_out && !matches!(graph.values[root].kind, Kind::Leaf) {
             // Pre-barrier non-leaf value: only allowed if non-differentiable from tail.
             if def.requires_grad {
@@ -478,6 +581,13 @@ pub(crate) fn analyze_step_fusion(
         } else {
             affine_from_layout(&bcast, base_rank, if consumer_pre_k { k_dim } else { 1 })?
         };
+        let root_dtype = graph.values[root].dtype;
+        if allow_mixed && !is_fusion_value_dtype(root_dtype, allow_mixed) {
+            return None;
+        }
+        if root_dtype == DType::Complex64 && consumer_pre_k {
+            return None;
+        }
         let grad_slot = if def.requires_grad {
             value_gradients[root]
         } else {
@@ -492,6 +602,14 @@ pub(crate) fn analyze_step_fusion(
 
         // Reuse existing ExtInput entry if same owner_root (handles tied parameters cleanly!).
         let ext_id = if let Some(existing) = exts.iter().position(|e| e.owner_root == root) {
+            if exts[existing].role == ExtRole::BarrierOut {
+                // BarrierOut emits overwrite stores `grad_ext[off] = ...`; reject duplicate references.
+                return None;
+            }
+            if exts[existing].grad_slot != grad_slot {
+                // Mixed attached + detached external reference (e.g. STE): bail out to exact tape.
+                return None;
+            }
             if exts[existing].grad_slot.is_some() {
                 // Tied trainable parameter: require identical map for clean single-pass reduction.
                 let same_map = exts[existing].param_map.as_ref().is_some_and(|m| {
@@ -515,6 +633,7 @@ pub(crate) fn analyze_step_fusion(
             };
             exts.push(ExtInput {
                 owner_root: root,
+                dtype: root_dtype,
                 grad_slot,
                 param_len,
                 update_sgd,
@@ -525,12 +644,15 @@ pub(crate) fn analyze_step_fusion(
                     None
                 },
             });
+            ext_load_counts.push(0);
             exts.len() - 1
         };
+        ext_load_counts[ext_id] += 1;
 
         let reg = instrs.len();
         instrs.push(FwdInstr::LoadExt { ext: ext_id, map });
         is_vec.push(consumer_pre_k);
+        is_complex.push(root_dtype == DType::Complex64);
         req_grad.push(def.requires_grad);
         Some(reg)
     };
@@ -552,13 +674,19 @@ pub(crate) fn analyze_step_fusion(
                     c_dims,
                     &val_to_reg,
                     &mut exts,
+                    &mut ext_load_counts,
                     &mut instrs,
                     &mut is_vec,
+                    &mut is_complex,
                     &mut req_grad,
                 )?;
+                if is_complex[src] {
+                    return None;
+                }
                 let r = instrs.len();
                 instrs.push(FwdInstr::Unary { op: *op, src });
                 is_vec.push(c_pre_k);
+                is_complex.push(false);
                 req_grad.push(def.requires_grad);
                 r
             }
@@ -570,8 +698,10 @@ pub(crate) fn analyze_step_fusion(
                     c_dims,
                     &val_to_reg,
                     &mut exts,
+                    &mut ext_load_counts,
                     &mut instrs,
                     &mut is_vec,
+                    &mut is_complex,
                     &mut req_grad,
                 )?;
                 let rhs = get_or_load(
@@ -581,13 +711,140 @@ pub(crate) fn analyze_step_fusion(
                     c_dims,
                     &val_to_reg,
                     &mut exts,
+                    &mut ext_load_counts,
                     &mut instrs,
                     &mut is_vec,
+                    &mut is_complex,
                     &mut req_grad,
                 )?;
+                if is_complex[lhs] || is_complex[rhs] {
+                    return None;
+                }
                 let r = instrs.len();
                 instrs.push(FwdInstr::Binary { op: *op, lhs, rhs });
                 is_vec.push(c_pre_k);
+                is_complex.push(false);
+                req_grad.push(def.requires_grad);
+                r
+            }
+            Operation::Cast(spec) if allow_mixed => {
+                let src = get_or_load(
+                    inputs[0]?,
+                    c_pre_k,
+                    c_post_view,
+                    c_dims,
+                    &val_to_reg,
+                    &mut exts,
+                    &mut ext_load_counts,
+                    &mut instrs,
+                    &mut is_vec,
+                    &mut is_complex,
+                    &mut req_grad,
+                )?;
+                if is_complex[src] || !is_fusion_float_dtype(spec.dst()) {
+                    return None;
+                }
+                let r = instrs.len();
+                instrs.push(FwdInstr::Cast {
+                    src,
+                    dst_dtype: spec.dst(),
+                });
+                is_vec.push(c_pre_k);
+                is_complex.push(false);
+                req_grad.push(def.requires_grad);
+                r
+            }
+            Operation::ComplexConj if allow_mixed => {
+                if c_pre_k {
+                    return None;
+                }
+                let src = get_or_load(
+                    inputs[0]?,
+                    false,
+                    c_post_view,
+                    c_dims,
+                    &val_to_reg,
+                    &mut exts,
+                    &mut ext_load_counts,
+                    &mut instrs,
+                    &mut is_vec,
+                    &mut is_complex,
+                    &mut req_grad,
+                )?;
+                if !is_complex[src] {
+                    return None;
+                }
+                let r = instrs.len();
+                instrs.push(FwdInstr::ComplexConj { src });
+                is_vec.push(false);
+                is_complex.push(true);
+                req_grad.push(def.requires_grad);
+                r
+            }
+            Operation::ComplexBinary(op) if allow_mixed => {
+                if c_pre_k {
+                    return None;
+                }
+                let lhs = get_or_load(
+                    inputs[0]?,
+                    false,
+                    c_post_view,
+                    c_dims,
+                    &val_to_reg,
+                    &mut exts,
+                    &mut ext_load_counts,
+                    &mut instrs,
+                    &mut is_vec,
+                    &mut is_complex,
+                    &mut req_grad,
+                )?;
+                let rhs = get_or_load(
+                    inputs[1]?,
+                    false,
+                    c_post_view,
+                    c_dims,
+                    &val_to_reg,
+                    &mut exts,
+                    &mut ext_load_counts,
+                    &mut instrs,
+                    &mut is_vec,
+                    &mut is_complex,
+                    &mut req_grad,
+                )?;
+                if !is_complex[lhs] || !is_complex[rhs] {
+                    return None;
+                }
+                let r = instrs.len();
+                instrs.push(FwdInstr::ComplexBinary { op: *op, lhs, rhs });
+                is_vec.push(false);
+                is_complex.push(true);
+                req_grad.push(def.requires_grad);
+                r
+            }
+            Operation::ComplexAbs { eps } if allow_mixed => {
+                if c_pre_k {
+                    return None;
+                }
+                let src = get_or_load(
+                    inputs[0]?,
+                    false,
+                    c_post_view,
+                    c_dims,
+                    &val_to_reg,
+                    &mut exts,
+                    &mut ext_load_counts,
+                    &mut instrs,
+                    &mut is_vec,
+                    &mut is_complex,
+                    &mut req_grad,
+                )?;
+                if !is_complex[src] {
+                    return None;
+                }
+                let r = instrs.len();
+                instrs.push(FwdInstr::ComplexAbs { src, eps: *eps });
+                is_vec.push(false);
+                is_complex.push(false);
                 req_grad.push(def.requires_grad);
                 r
             }
@@ -597,12 +854,16 @@ pub(crate) fn analyze_step_fusion(
                     return None;
                 }
                 let src = val_to_reg[graph.values[src_idx].root]?;
+                if is_complex[src] {
+                    return None;
+                }
                 let r = instrs.len();
                 instrs.push(FwdInstr::SmallReduce {
                     op: spec.operation(),
                     src,
                 });
                 is_vec.push(false);
+                is_complex.push(false);
                 req_grad.push(def.requires_grad);
                 r
             }
@@ -616,7 +877,7 @@ pub(crate) fn analyze_step_fusion(
     if val_to_reg[loss_in_root] != Some(instrs.len().checked_sub(1)?) {
         return None;
     }
-    if is_vec[instrs.len() - 1] {
+    if is_vec[instrs.len() - 1] || is_complex[instrs.len() - 1] {
         return None;
     }
 
@@ -684,7 +945,7 @@ pub(crate) fn analyze_step_fusion(
         let touches_inner = domain[base_rank - 1] > 1 && mask[base_rank - 1];
         if !is_full
             && !map.has_k
-            && !touches_inner
+            && (allow_mixed || !touches_inner)
             && active_prod > 1
             && best_group_mask
                 .as_ref()
@@ -714,7 +975,10 @@ pub(crate) fn analyze_step_fusion(
             !has_k && group_len > 1 && (0..base_rank).all(|a| mask[a] == kept_axes.contains(&a));
         if matches_group {
             ext.role = ExtRole::GroupKept;
-        } else if is_full && last_barrier_pos.is_some() {
+        } else if is_full && (last_barrier_pos.is_some() || allow_mixed) {
+            if ext_load_counts[eid] > 1 {
+                return None;
+            }
             ext.role = ExtRole::FullElementwise;
         } else if ext.param_len <= 32 {
             ext.role = ExtRole::SmallGlobal;
@@ -744,9 +1008,11 @@ pub(crate) fn analyze_step_fusion(
             k_dim,
             loss_op,
             seed_root_pos,
+            seed_dtype,
             exts,
             instrs,
             is_vec,
+            is_complex,
             req_grad,
             kept_axes,
             red_axes,
@@ -840,6 +1106,9 @@ fn eval_unary_bwd_scalar(op: UnaryOp, x: f32, y: f32, d: f32) -> f32 {
 }
 
 fn eval_unary_tile(op: UnaryOp, src: &[f32], dst: &mut [f32]) {
+    if src.len() >= 8 && crate::simd_math::unary_contiguous_avx2(op, src, dst) {
+        return;
+    }
     #[cfg(feature = "mkl")]
     if src.len() >= 32 {
         match op {
@@ -936,6 +1205,12 @@ fn eval_binary_tile(op: BinaryOp, a: &[f32], b: &[f32], dst: &mut [f32]) {
 }
 
 fn accum_unary_bwd_tile(op: UnaryOp, x: &[f32], y: &[f32], d: &[f32], dst: &mut [f32], init: bool) {
+    if matches!(op, UnaryOp::Silu | UnaryOp::Softplus)
+        && x.len() >= 8
+        && crate::simd_math::unary_bwd_contiguous_avx2(op, x, d, dst, !init)
+    {
+        return;
+    }
     match (op, init) {
         (UnaryOp::Square, true) => {
             for ((o, &xv), &dv) in dst.iter_mut().zip(x).zip(d) {
@@ -1660,6 +1935,132 @@ fn execute_complex_affine_power_mse(
     g_bias_buf[1] = total_b1 as f32;
 }
 
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2,fma")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn affine_unary_mse_tile_avx2(
+    unary: UnaryOp,
+    x: &[f32],
+    tgt: &[f32],
+    sc: f32,
+    bi: f32,
+    d2: f32,
+    z_buf: &mut [f32],
+    y_buf: &mut [f32],
+) -> (f32, f32) {
+    use std::arch::x86_64::*;
+    let n = x.len();
+    let n8 = n & !7;
+    let vsc = _mm256_set1_ps(sc);
+    let vbi = _mm256_set1_ps(bi);
+    let xp = x.as_ptr();
+    let tp = tgt.as_ptr();
+    let zp = z_buf.as_mut_ptr();
+    let yp = y_buf.as_mut_ptr();
+    // SAFETY: `n8 <= n <= x/tgt/z_buf/y_buf.len()` and AVX2+FMA are enabled.
+    unsafe {
+        let mut i = 0;
+        while i < n8 {
+            let vx = _mm256_loadu_ps(xp.add(i));
+            _mm256_storeu_ps(zp.add(i), _mm256_fmadd_ps(vx, vsc, vbi));
+            i += 8;
+        }
+        for j in n8..n {
+            z_buf[j] = x[j] * sc + bi;
+        }
+        eval_unary_tile(unary, &z_buf[..n], &mut y_buf[..n]);
+        let vd2 = _mm256_set1_ps(d2);
+        let vone = _mm256_set1_ps(1.0);
+        let vzero = _mm256_setzero_ps();
+        let mut vasc = _mm256_setzero_ps();
+        let mut vabi = _mm256_setzero_ps();
+        match unary {
+            UnaryOp::Tanh => {
+                let mut i = 0;
+                while i < n8 {
+                    let vx = _mm256_loadu_ps(xp.add(i));
+                    let vt = _mm256_loadu_ps(tp.add(i));
+                    let vy = _mm256_loadu_ps(yp.add(i));
+                    let dy = _mm256_mul_ps(_mm256_sub_ps(vy, vt), vd2);
+                    let dact = _mm256_mul_ps(_mm256_sub_ps(vone, vy), _mm256_add_ps(vone, vy));
+                    let dz = _mm256_mul_ps(dy, dact);
+                    vabi = _mm256_add_ps(vabi, dz);
+                    vasc = _mm256_fmadd_ps(dz, vx, vasc);
+                    i += 8;
+                }
+            }
+            UnaryOp::Sigmoid => {
+                let mut i = 0;
+                while i < n8 {
+                    let vx = _mm256_loadu_ps(xp.add(i));
+                    let vt = _mm256_loadu_ps(tp.add(i));
+                    let vy = _mm256_loadu_ps(yp.add(i));
+                    let dy = _mm256_mul_ps(_mm256_sub_ps(vy, vt), vd2);
+                    let dz = _mm256_mul_ps(dy, _mm256_mul_ps(vy, _mm256_sub_ps(vone, vy)));
+                    vabi = _mm256_add_ps(vabi, dz);
+                    vasc = _mm256_fmadd_ps(dz, vx, vasc);
+                    i += 8;
+                }
+            }
+            UnaryOp::Relu => {
+                let mut i = 0;
+                while i < n8 {
+                    let vx = _mm256_loadu_ps(xp.add(i));
+                    let vt = _mm256_loadu_ps(tp.add(i));
+                    let vz = _mm256_loadu_ps(zp.add(i));
+                    let vy = _mm256_loadu_ps(yp.add(i));
+                    let dy = _mm256_mul_ps(_mm256_sub_ps(vy, vt), vd2);
+                    let mask = _mm256_cmp_ps(vz, vzero, _CMP_GT_OQ);
+                    let dz = _mm256_and_ps(dy, mask);
+                    vabi = _mm256_add_ps(vabi, dz);
+                    vasc = _mm256_fmadd_ps(dz, vx, vasc);
+                    i += 8;
+                }
+            }
+            UnaryOp::Silu => {
+                let mut i = 0;
+                while i < n8 {
+                    let vx = _mm256_loadu_ps(xp.add(i));
+                    let vt = _mm256_loadu_ps(tp.add(i));
+                    let vz = _mm256_loadu_ps(zp.add(i));
+                    let vy = _mm256_loadu_ps(yp.add(i));
+                    let dy = _mm256_mul_ps(_mm256_sub_ps(vy, vt), vd2);
+                    let dz = crate::simd_math::silu_bwd_256_ps(vz, dy);
+                    vabi = _mm256_add_ps(vabi, dz);
+                    vasc = _mm256_fmadd_ps(dz, vx, vasc);
+                    i += 8;
+                }
+            }
+            _ => {
+                let mut asc = 0.0f32;
+                let mut abi = 0.0f32;
+                for j in 0..n {
+                    let dy = (y_buf[j] - tgt[j]) * d2;
+                    let dz = eval_unary_bwd_scalar(unary, z_buf[j], y_buf[j], dy);
+                    abi += dz;
+                    asc += dz * x[j];
+                }
+                return (asc, abi);
+            }
+        }
+        let mut s_arr = [0.0f32; 8];
+        let mut b_arr = [0.0f32; 8];
+        _mm256_storeu_ps(s_arr.as_mut_ptr(), vasc);
+        _mm256_storeu_ps(b_arr.as_mut_ptr(), vabi);
+        let mut asc = ((s_arr[0] + s_arr[1]) + (s_arr[2] + s_arr[3]))
+            + ((s_arr[4] + s_arr[5]) + (s_arr[6] + s_arr[7]));
+        let mut abi = ((b_arr[0] + b_arr[1]) + (b_arr[2] + b_arr[3]))
+            + ((b_arr[4] + b_arr[5]) + (b_arr[6] + b_arr[7]));
+        for j in n8..n {
+            let dy = (y_buf[j] - tgt[j]) * d2;
+            let dz = eval_unary_bwd_scalar(unary, z_buf[j], y_buf[j], dy);
+            abi += dz;
+            asc += dz * x[j];
+        }
+        (asc, abi)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn affine_unary_mse_tile(
@@ -1672,6 +2073,11 @@ fn affine_unary_mse_tile(
     z_buf: &mut [f32],
     y_buf: &mut [f32],
 ) -> (f32, f32) {
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    if x.len() >= 8 && crate::simd_math::avx2_available() {
+        // SAFETY: runtime CPUID check verified AVX2+FMA on this x86_64 host.
+        return unsafe { affine_unary_mse_tile_avx2(unary, x, tgt, sc, bi, d2, z_buf, y_buf) };
+    }
     let n = x.len();
     for i in 0..n {
         z_buf[i] = x[i] * sc + bi;
@@ -2267,6 +2673,12 @@ pub(crate) fn execute_cpu_region(
                                 }
                             }
                         }
+                        FwdInstr::Cast { .. }
+                        | FwdInstr::ComplexConj { .. }
+                        | FwdInstr::ComplexBinary { .. }
+                        | FwdInstr::ComplexAbs { .. } => {
+                            unreachable!("mixed/complex fusion is CUDA-only")
+                        }
                         FwdInstr::SmallReduce { op, src } => {
                             let (left, right) = scratch.fwd.split_at_mut(r);
                             let s = &left[*src][..nk];
@@ -2534,6 +2946,12 @@ pub(crate) fn execute_cpu_region(
                                 }
                             }
                         }
+                        FwdInstr::Cast { .. }
+                        | FwdInstr::ComplexConj { .. }
+                        | FwdInstr::ComplexBinary { .. }
+                        | FwdInstr::ComplexAbs { .. } => {
+                            unreachable!("mixed/complex fusion is CUDA-only")
+                        }
                         FwdInstr::SmallReduce { op, src } => {
                             if region.req_grad[*src] {
                                 let init = !scratch.adj_init[*src];
@@ -2598,6 +3016,415 @@ pub(crate) fn execute_cpu_region(
     }
 }
 
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn run_tile_flat_avx2(
+    region: &RegionPlan,
+    scratch: &mut CpuFusedScratch,
+    ext_reads: &[&[f32]],
+    gradients: &mut [super::engine::Gradient<crate::Tensor>],
+    base: usize,
+    n: usize,
+    d_root: f32,
+) {
+    use std::arch::x86_64::*;
+    let n_instrs = region.instrs.len();
+    let n8 = n & !7;
+    // SAFETY: `n8 <= n <= CPU_TILE` and AVX2+FMA are enabled.
+    unsafe {
+        for r in 0..n_instrs {
+            match &region.instrs[r] {
+                FwdInstr::LoadExt { ext, .. } => {
+                    scratch.fwd[r][..n].copy_from_slice(&ext_reads[*ext][base..base + n]);
+                }
+                FwdInstr::Unary { op, src } => {
+                    let (left, right) = scratch.fwd.split_at_mut(r);
+                    crate::simd_math::unary_contiguous_avx2(
+                        *op,
+                        &left[*src][..n],
+                        &mut right[0][..n],
+                    );
+                }
+                FwdInstr::Binary { op, lhs, rhs } => {
+                    let (left, right) = scratch.fwd.split_at_mut(r);
+                    let ap = left[*lhs].as_ptr();
+                    let bp = left[*rhs].as_ptr();
+                    let op_ptr = right[0].as_mut_ptr();
+                    let mut i = 0;
+                    match op {
+                        BinaryOp::Add => {
+                            while i < n8 {
+                                _mm256_storeu_ps(
+                                    op_ptr.add(i),
+                                    _mm256_add_ps(
+                                        _mm256_loadu_ps(ap.add(i)),
+                                        _mm256_loadu_ps(bp.add(i)),
+                                    ),
+                                );
+                                i += 8;
+                            }
+                            for j in n8..n {
+                                right[0][j] = left[*lhs][j] + left[*rhs][j];
+                            }
+                        }
+                        BinaryOp::Sub => {
+                            while i < n8 {
+                                _mm256_storeu_ps(
+                                    op_ptr.add(i),
+                                    _mm256_sub_ps(
+                                        _mm256_loadu_ps(ap.add(i)),
+                                        _mm256_loadu_ps(bp.add(i)),
+                                    ),
+                                );
+                                i += 8;
+                            }
+                            for j in n8..n {
+                                right[0][j] = left[*lhs][j] - left[*rhs][j];
+                            }
+                        }
+                        BinaryOp::Mul => {
+                            while i < n8 {
+                                _mm256_storeu_ps(
+                                    op_ptr.add(i),
+                                    _mm256_mul_ps(
+                                        _mm256_loadu_ps(ap.add(i)),
+                                        _mm256_loadu_ps(bp.add(i)),
+                                    ),
+                                );
+                                i += 8;
+                            }
+                            for j in n8..n {
+                                right[0][j] = left[*lhs][j] * left[*rhs][j];
+                            }
+                        }
+                        BinaryOp::Div => {
+                            while i < n8 {
+                                _mm256_storeu_ps(
+                                    op_ptr.add(i),
+                                    _mm256_div_ps(
+                                        _mm256_loadu_ps(ap.add(i)),
+                                        _mm256_loadu_ps(bp.add(i)),
+                                    ),
+                                );
+                                i += 8;
+                            }
+                            for j in n8..n {
+                                right[0][j] = left[*lhs][j] / left[*rhs][j];
+                            }
+                        }
+                    }
+                }
+                FwdInstr::Cast { .. }
+                | FwdInstr::ComplexConj { .. }
+                | FwdInstr::ComplexBinary { .. }
+                | FwdInstr::ComplexAbs { .. }
+                | FwdInstr::SmallReduce { .. } => unreachable!(),
+            }
+        }
+        scratch.adj_init.fill(false);
+        let last = n_instrs - 1;
+        scratch.adj[last][..n].fill(d_root);
+        scratch.adj_init[last] = true;
+        let vone = _mm256_set1_ps(1.0);
+        let vtwo = _mm256_set1_ps(2.0);
+        let vsign = _mm256_set1_ps(-0.0);
+        for r in (0..n_instrs).rev() {
+            if !region.req_grad[r] || !scratch.adj_init[r] {
+                continue;
+            }
+            match &region.instrs[r] {
+                FwdInstr::LoadExt { ext, .. } => {
+                    if matches!(
+                        region.exts[*ext].role,
+                        ExtRole::BarrierOut | ExtRole::FullElementwise
+                    ) {
+                        let slot = region.exts[*ext].grad_slot.unwrap();
+                        gradients[slot].data.data_mut()[base..base + n]
+                            .copy_from_slice(&scratch.adj[r][..n]);
+                    }
+                }
+                FwdInstr::Unary { op, src } => {
+                    if region.req_grad[*src] {
+                        let init = !scratch.adj_init[*src];
+                        let (left, right) = scratch.adj.split_at_mut(r);
+                        let dy = &right[0][..n];
+                        let dst = &mut left[*src][..n];
+                        let x = &scratch.fwd[*src][..n];
+                        let y = &scratch.fwd[r][..n];
+                        let xp = x.as_ptr();
+                        let yp = y.as_ptr();
+                        let dp = dy.as_ptr();
+                        let op_ptr = dst.as_mut_ptr();
+                        match op {
+                            UnaryOp::Square => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let t = _mm256_mul_ps(
+                                        _mm256_mul_ps(vtwo, _mm256_loadu_ps(xp.add(i))),
+                                        _mm256_loadu_ps(dp.add(i)),
+                                    );
+                                    let res = if init {
+                                        t
+                                    } else {
+                                        _mm256_add_ps(_mm256_loadu_ps(op_ptr.add(i)), t)
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = (2.0 * x[j]) * dy[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            UnaryOp::Tanh => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let vy = _mm256_loadu_ps(yp.add(i));
+                                    let vd = _mm256_loadu_ps(dp.add(i));
+                                    let df = _mm256_mul_ps(
+                                        _mm256_sub_ps(vone, vy),
+                                        _mm256_add_ps(vone, vy),
+                                    );
+                                    let res = if init {
+                                        _mm256_mul_ps(df, vd)
+                                    } else {
+                                        _mm256_fmadd_ps(df, vd, _mm256_loadu_ps(op_ptr.add(i)))
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = ((1.0 - y[j]) * (1.0 + y[j])) * dy[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            UnaryOp::Sigmoid => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let vy = _mm256_loadu_ps(yp.add(i));
+                                    let vd = _mm256_loadu_ps(dp.add(i));
+                                    let df = _mm256_mul_ps(vy, _mm256_sub_ps(vone, vy));
+                                    let res = if init {
+                                        _mm256_mul_ps(df, vd)
+                                    } else {
+                                        _mm256_fmadd_ps(df, vd, _mm256_loadu_ps(op_ptr.add(i)))
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = (y[j] * (1.0 - y[j])) * dy[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            UnaryOp::Exp => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let vy = _mm256_loadu_ps(yp.add(i));
+                                    let vd = _mm256_loadu_ps(dp.add(i));
+                                    let res = if init {
+                                        _mm256_mul_ps(vy, vd)
+                                    } else {
+                                        _mm256_fmadd_ps(vy, vd, _mm256_loadu_ps(op_ptr.add(i)))
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = y[j] * dy[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            _ => {
+                                crate::simd_math::unary_bwd_contiguous_avx2(*op, x, dy, dst, !init);
+                            }
+                        }
+                        scratch.adj_init[*src] = true;
+                    }
+                }
+                FwdInstr::Binary { op, lhs, rhs } => {
+                    for (side_lhs, target) in [(true, *lhs), (false, *rhs)] {
+                        if !region.req_grad[target] {
+                            continue;
+                        }
+                        let init = !scratch.adj_init[target];
+                        let (left, right) = scratch.adj.split_at_mut(r);
+                        let dy = &right[0][..n];
+                        let dst = &mut left[target][..n];
+                        let a = &scratch.fwd[*lhs][..n];
+                        let b = &scratch.fwd[*rhs][..n];
+                        let ap = a.as_ptr();
+                        let bp = b.as_ptr();
+                        let dp = dy.as_ptr();
+                        let op_ptr = dst.as_mut_ptr();
+                        match (op, side_lhs) {
+                            (BinaryOp::Add, _) | (BinaryOp::Sub, true) => {
+                                if init {
+                                    dst.copy_from_slice(dy);
+                                } else {
+                                    let mut i = 0;
+                                    while i < n8 {
+                                        _mm256_storeu_ps(
+                                            op_ptr.add(i),
+                                            _mm256_add_ps(
+                                                _mm256_loadu_ps(op_ptr.add(i)),
+                                                _mm256_loadu_ps(dp.add(i)),
+                                            ),
+                                        );
+                                        i += 8;
+                                    }
+                                    for j in n8..n {
+                                        dst[j] += dy[j];
+                                    }
+                                }
+                            }
+                            (BinaryOp::Sub, false) => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let neg = _mm256_xor_ps(_mm256_loadu_ps(dp.add(i)), vsign);
+                                    let res = if init {
+                                        neg
+                                    } else {
+                                        _mm256_add_ps(_mm256_loadu_ps(op_ptr.add(i)), neg)
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let neg = f32::from_bits(dy[j].to_bits() ^ 0x8000_0000);
+                                    if init {
+                                        dst[j] = neg;
+                                    } else {
+                                        dst[j] += neg;
+                                    }
+                                }
+                            }
+                            (BinaryOp::Mul, true) => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let vb = _mm256_loadu_ps(bp.add(i));
+                                    let vd = _mm256_loadu_ps(dp.add(i));
+                                    let res = if init {
+                                        _mm256_mul_ps(vd, vb)
+                                    } else {
+                                        _mm256_fmadd_ps(vd, vb, _mm256_loadu_ps(op_ptr.add(i)))
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = dy[j] * b[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            (BinaryOp::Mul, false) => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let va = _mm256_loadu_ps(ap.add(i));
+                                    let vd = _mm256_loadu_ps(dp.add(i));
+                                    let res = if init {
+                                        _mm256_mul_ps(vd, va)
+                                    } else {
+                                        _mm256_fmadd_ps(vd, va, _mm256_loadu_ps(op_ptr.add(i)))
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = dy[j] * a[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            (BinaryOp::Div, true) => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let t = _mm256_div_ps(
+                                        _mm256_loadu_ps(dp.add(i)),
+                                        _mm256_loadu_ps(bp.add(i)),
+                                    );
+                                    let res = if init {
+                                        t
+                                    } else {
+                                        _mm256_add_ps(_mm256_loadu_ps(op_ptr.add(i)), t)
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = dy[j] / b[j];
+                                    if init {
+                                        dst[j] = v;
+                                    } else {
+                                        dst[j] += v;
+                                    }
+                                }
+                            }
+                            (BinaryOp::Div, false) => {
+                                let mut i = 0;
+                                while i < n8 {
+                                    let va = _mm256_loadu_ps(ap.add(i));
+                                    let vb = _mm256_loadu_ps(bp.add(i));
+                                    let vd = _mm256_loadu_ps(dp.add(i));
+                                    let t = _mm256_xor_ps(
+                                        _mm256_mul_ps(_mm256_div_ps(vd, vb), _mm256_div_ps(va, vb)),
+                                        vsign,
+                                    );
+                                    let res = if init {
+                                        t
+                                    } else {
+                                        _mm256_add_ps(_mm256_loadu_ps(op_ptr.add(i)), t)
+                                    };
+                                    _mm256_storeu_ps(op_ptr.add(i), res);
+                                    i += 8;
+                                }
+                                for j in n8..n {
+                                    let v = (dy[j] / b[j]) * (a[j] / b[j]);
+                                    let neg = f32::from_bits(v.to_bits() ^ 0x8000_0000);
+                                    if init {
+                                        dst[j] = neg;
+                                    } else {
+                                        dst[j] += neg;
+                                    }
+                                }
+                            }
+                        }
+                        scratch.adj_init[target] = true;
+                    }
+                }
+                FwdInstr::Cast { .. }
+                | FwdInstr::ComplexConj { .. }
+                | FwdInstr::ComplexBinary { .. }
+                | FwdInstr::ComplexAbs { .. }
+                | FwdInstr::SmallReduce { .. } => unreachable!(),
+            }
+        }
+    }
+}
+
 fn run_tile_flat(
     region: &RegionPlan,
     scratch: &mut CpuFusedScratch,
@@ -2607,6 +3434,12 @@ fn run_tile_flat(
     n: usize,
     d_root: f32,
 ) {
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    if n >= 8 && crate::simd_math::avx2_available() {
+        // SAFETY: runtime CPUID check verified AVX2+FMA on this x86_64 host.
+        unsafe { run_tile_flat_avx2(region, scratch, ext_reads, gradients, base, n, d_root) };
+        return;
+    }
     let n_instrs = region.instrs.len();
     for r in 0..n_instrs {
         match &region.instrs[r] {
@@ -2621,7 +3454,11 @@ fn run_tile_flat(
                 let (left, right) = scratch.fwd.split_at_mut(r);
                 eval_binary_tile(*op, &left[*lhs][..n], &left[*rhs][..n], &mut right[0][..n]);
             }
-            FwdInstr::SmallReduce { .. } => unreachable!(),
+            FwdInstr::Cast { .. }
+            | FwdInstr::ComplexConj { .. }
+            | FwdInstr::ComplexBinary { .. }
+            | FwdInstr::ComplexAbs { .. }
+            | FwdInstr::SmallReduce { .. } => unreachable!(),
         }
     }
     scratch.adj_init.fill(false);
@@ -2688,7 +3525,11 @@ fn run_tile_flat(
                     scratch.adj_init[*rhs] = true;
                 }
             }
-            FwdInstr::SmallReduce { .. } => unreachable!(),
+            FwdInstr::Cast { .. }
+            | FwdInstr::ComplexConj { .. }
+            | FwdInstr::ComplexBinary { .. }
+            | FwdInstr::ComplexAbs { .. }
+            | FwdInstr::SmallReduce { .. } => unreachable!(),
         }
     }
 }
@@ -2708,6 +3549,13 @@ pub(crate) mod cuda_gen {
         BarrierTailOnly { grid: u32, block: u32 },
         /// Entire small graph in ONE single block: 1 kernel, 0 scratch.
         SingleBlockAll { block: u32, warp_per_group: bool },
+        /// 1 block (256 threads) per GroupKept group when red_len is large (>= 1024).
+        BlockPerGroup {
+            grid: u32,
+            block: u32,
+            has_finalize: bool,
+            scratch_floats: usize,
+        },
         /// 1 warp per GroupKept group (e.g. spectrum-medium/large); finalize only if SmallGlobal exists.
         WarpPerGroup {
             grid: u32,
@@ -2732,7 +3580,7 @@ pub(crate) mod cuda_gen {
         pub scratch_bytes: usize,
     }
 
-    fn emit_preamble(out: &mut String) {
+    fn emit_preamble(out: &mut String, uses_low_precision: bool, uses_complex: bool) {
         out.push_str(
             r#"
 typedef unsigned long long u64;
@@ -2775,8 +3623,246 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
     v += __shfl_down_sync(0xffffffffu, v, 1);
     return v;
 }
+__device__ __forceinline__ void fa_load_f32x4(const float *p, float out[4]) {
+    float4 v = *reinterpret_cast<const float4 *>(p);
+    out[0] = v.x; out[1] = v.y; out[2] = v.z; out[3] = v.w;
+}
+__device__ __forceinline__ void fa_store_f32x4(float *p, const float in[4]) {
+    *reinterpret_cast<float4 *>(p) = make_float4(in[0], in[1], in[2], in[3]);
+}
 "#,
         );
+        if uses_low_precision {
+            out.push_str(
+                r#"
+__device__ __forceinline__ float fa_bf16_to_f32(unsigned short bits) {
+    return __uint_as_float(((unsigned int)bits) << 16);
+}
+__device__ __forceinline__ unsigned short fa_f32_to_bf16(float val) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    unsigned short out;
+    asm("cvt.rn.bf16.f32 %0, %1;" : "=h"(out) : "f"(val));
+    return out;
+#else
+    unsigned int bits = __float_as_uint(val);
+    unsigned int exp = bits & 0x7f800000u;
+    unsigned int frac = bits & 0x007fffffu;
+    if (exp == 0x7f800000u) {
+        if (frac != 0u) return (unsigned short)((bits >> 16) | 0x0040u);
+        return (unsigned short)(bits >> 16);
+    }
+    unsigned int lsb = (bits >> 16) & 1u;
+    return (unsigned short)((bits + 0x00007fffu + lsb) >> 16);
+#endif
+}
+__device__ __forceinline__ float fa_f16_to_f32(unsigned short bits) {
+    float out;
+    asm("cvt.f32.f16 %0, %1;" : "=f"(out) : "h"(bits));
+    return out;
+}
+__device__ __forceinline__ unsigned short fa_f32_to_f16(float val) {
+    unsigned short out;
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(out) : "f"(val));
+    return out;
+}
+__device__ __forceinline__ void fa_load_bf16x8(const unsigned short *p, float out[8]) {
+    uint4 v = *reinterpret_cast<const uint4 *>(p);
+    out[0] = fa_bf16_to_f32((unsigned short)(v.x & 0xffffu));
+    out[1] = fa_bf16_to_f32((unsigned short)(v.x >> 16));
+    out[2] = fa_bf16_to_f32((unsigned short)(v.y & 0xffffu));
+    out[3] = fa_bf16_to_f32((unsigned short)(v.y >> 16));
+    out[4] = fa_bf16_to_f32((unsigned short)(v.z & 0xffffu));
+    out[5] = fa_bf16_to_f32((unsigned short)(v.z >> 16));
+    out[6] = fa_bf16_to_f32((unsigned short)(v.w & 0xffffu));
+    out[7] = fa_bf16_to_f32((unsigned short)(v.w >> 16));
+}
+__device__ __forceinline__ void fa_store_bf16x8(unsigned short *p, const float in[8]) {
+    uint4 v;
+    v.x = (unsigned int)fa_f32_to_bf16(in[0]) | ((unsigned int)fa_f32_to_bf16(in[1]) << 16);
+    v.y = (unsigned int)fa_f32_to_bf16(in[2]) | ((unsigned int)fa_f32_to_bf16(in[3]) << 16);
+    v.z = (unsigned int)fa_f32_to_bf16(in[4]) | ((unsigned int)fa_f32_to_bf16(in[5]) << 16);
+    v.w = (unsigned int)fa_f32_to_bf16(in[6]) | ((unsigned int)fa_f32_to_bf16(in[7]) << 16);
+    *reinterpret_cast<uint4 *>(p) = v;
+}
+__device__ __forceinline__ void fa_load_bf16x4(const unsigned short *p, float out[4]) {
+    uint2 v = *reinterpret_cast<const uint2 *>(p);
+    out[0] = fa_bf16_to_f32((unsigned short)(v.x & 0xffffu));
+    out[1] = fa_bf16_to_f32((unsigned short)(v.x >> 16));
+    out[2] = fa_bf16_to_f32((unsigned short)(v.y & 0xffffu));
+    out[3] = fa_bf16_to_f32((unsigned short)(v.y >> 16));
+}
+__device__ __forceinline__ void fa_store_bf16x4(unsigned short *p, const float in[4]) {
+    uint2 v;
+    v.x = (unsigned int)fa_f32_to_bf16(in[0]) | ((unsigned int)fa_f32_to_bf16(in[1]) << 16);
+    v.y = (unsigned int)fa_f32_to_bf16(in[2]) | ((unsigned int)fa_f32_to_bf16(in[3]) << 16);
+    *reinterpret_cast<uint2 *>(p) = v;
+}
+__device__ __forceinline__ void fa_load_f16x8(const unsigned short *p, float out[8]) {
+    uint4 v = *reinterpret_cast<const uint4 *>(p);
+    out[0] = fa_f16_to_f32((unsigned short)(v.x & 0xffffu));
+    out[1] = fa_f16_to_f32((unsigned short)(v.x >> 16));
+    out[2] = fa_f16_to_f32((unsigned short)(v.y & 0xffffu));
+    out[3] = fa_f16_to_f32((unsigned short)(v.y >> 16));
+    out[4] = fa_f16_to_f32((unsigned short)(v.z & 0xffffu));
+    out[5] = fa_f16_to_f32((unsigned short)(v.z >> 16));
+    out[6] = fa_f16_to_f32((unsigned short)(v.w & 0xffffu));
+    out[7] = fa_f16_to_f32((unsigned short)(v.w >> 16));
+}
+__device__ __forceinline__ void fa_store_f16x8(unsigned short *p, const float in[8]) {
+    uint4 v;
+    v.x = (unsigned int)fa_f32_to_f16(in[0]) | ((unsigned int)fa_f32_to_f16(in[1]) << 16);
+    v.y = (unsigned int)fa_f32_to_f16(in[2]) | ((unsigned int)fa_f32_to_f16(in[3]) << 16);
+    v.z = (unsigned int)fa_f32_to_f16(in[4]) | ((unsigned int)fa_f32_to_f16(in[5]) << 16);
+    v.w = (unsigned int)fa_f32_to_f16(in[6]) | ((unsigned int)fa_f32_to_f16(in[7]) << 16);
+    *reinterpret_cast<uint4 *>(p) = v;
+}
+__device__ __forceinline__ void fa_load_f16x4(const unsigned short *p, float out[4]) {
+    uint2 v = *reinterpret_cast<const uint2 *>(p);
+    out[0] = fa_f16_to_f32((unsigned short)(v.x & 0xffffu));
+    out[1] = fa_f16_to_f32((unsigned short)(v.x >> 16));
+    out[2] = fa_f16_to_f32((unsigned short)(v.y & 0xffffu));
+    out[3] = fa_f16_to_f32((unsigned short)(v.y >> 16));
+}
+__device__ __forceinline__ void fa_store_f16x4(unsigned short *p, const float in[4]) {
+    uint2 v;
+    v.x = (unsigned int)fa_f32_to_f16(in[0]) | ((unsigned int)fa_f32_to_f16(in[1]) << 16);
+    v.y = (unsigned int)fa_f32_to_f16(in[2]) | ((unsigned int)fa_f32_to_f16(in[3]) << 16);
+    *reinterpret_cast<uint2 *>(p) = v;
+}
+"#,
+            );
+        }
+        if uses_complex {
+            out.push_str(
+                r#"
+__device__ __forceinline__ float2 fa_c_conj(float2 z) {
+    return make_float2(z.x, fa_neg(z.y));
+}
+__device__ __forceinline__ float2 fa_c_add(float2 a, float2 b) {
+    return make_float2(__fadd_rn(a.x, b.x), __fadd_rn(a.y, b.y));
+}
+__device__ __forceinline__ float2 fa_c_sub(float2 a, float2 b) {
+    return make_float2(__fsub_rn(a.x, b.x), __fsub_rn(a.y, b.y));
+}
+__device__ __forceinline__ float2 fa_c_mul(float2 a, float2 b) {
+    return make_float2(fmaf(a.x, b.x, -(a.y * b.y)), fmaf(a.x, b.y, a.y * b.x));
+}
+__device__ __forceinline__ float2 fa_c_conj_mul(float2 a, float2 b) {
+    return make_float2(fmaf(a.x, b.x, a.y * b.y), fmaf(a.y, b.x, -(a.x * b.y)));
+}
+__device__ __forceinline__ float fa_c_abs(float2 z, float eps) {
+    const float flt_min = __uint_as_float(0x00800000u);
+    const float sq = fmaf(z.x, z.x, fmaf(z.y, z.y, eps * eps));
+    if (sq >= flt_min && isfinite(sq)) return sqrtf(sq);
+    const float ax = fabsf(z.x), ay = fabsf(z.y), ae = fabsf(eps);
+    const float m = fmaxf(fmaxf(ax, ay), ae);
+    if (m == 0.0f) return 0.0f;
+    if (!isfinite(m)) {
+        if (isinf(ax) || isinf(ay) || isinf(ae)) return __int_as_float(0x7f800000);
+        return z.x + z.y + eps;
+    }
+    const float sr = z.x / m, si = z.y / m, se = eps / m;
+    return m * sqrtf(fmaf(sr, sr, fmaf(si, si, se * se)));
+}
+__device__ __forceinline__ float2 fa_c_abs_bwd(float2 z, float y, float dy) {
+    const float flt_min = __uint_as_float(0x00800000u);
+    if (y == 0.0f) return make_float2(0.0f, 0.0f);
+    if (y >= flt_min) {
+        const float s = __fdiv_rn(dy, y);
+        return make_float2(z.x * s, z.y * s);
+    }
+    return make_float2((z.x / y) * dy, (z.y / y) * dy);
+}
+__device__ __forceinline__ float2 fa_warp_sum_c(float2 v) {
+    return make_float2(fa_warp_sum(v.x), fa_warp_sum(v.y));
+}
+__device__ __forceinline__ void fa_load_c64x2(const float2 *p, float2 out[2]) {
+    float4 v = *reinterpret_cast<const float4 *>(p);
+    out[0] = make_float2(v.x, v.y);
+    out[1] = make_float2(v.z, v.w);
+}
+__device__ __forceinline__ void fa_store_c64x2(float2 *p, const float2 in[2]) {
+    *reinterpret_cast<float4 *>(p) = make_float4(in[0].x, in[0].y, in[1].x, in[1].y);
+}
+"#,
+            );
+        }
+    }
+
+    fn region_uses_low_precision(region: &RegionPlan) -> bool {
+        matches!(region.seed_dtype, DType::Bf16 | DType::F16)
+            || region
+                .exts
+                .iter()
+                .any(|e| matches!(e.dtype, DType::Bf16 | DType::F16))
+            || region.instrs.iter().any(|ins| {
+                matches!(ins, FwdInstr::Cast { dst_dtype, .. } if matches!(dst_dtype, DType::Bf16 | DType::F16))
+            })
+    }
+
+    fn region_uses_complex(region: &RegionPlan) -> bool {
+        region.exts.iter().any(|e| e.dtype == DType::Complex64)
+            || region.is_complex.iter().any(|&c| c)
+    }
+
+    fn c_elem_type(dt: DType) -> &'static str {
+        match dt {
+            DType::F32 => "float",
+            DType::Bf16 | DType::F16 => "unsigned short",
+            DType::Complex64 => "float2",
+            _ => unreachable!("fusion only supports floating-point/complex dtypes"),
+        }
+    }
+
+    fn c_reg_type(dt: DType) -> &'static str {
+        if dt == DType::Complex64 {
+            "float2"
+        } else {
+            "float"
+        }
+    }
+
+    fn c_zero_val(dt: DType) -> &'static str {
+        if dt == DType::Complex64 {
+            "make_float2(0.0f, 0.0f)"
+        } else {
+            "0.0f"
+        }
+    }
+
+    fn ext_float_slots(dt: DType) -> usize {
+        if dt == DType::Complex64 { 2 } else { 1 }
+    }
+
+    fn c_load_expr(dt: DType, expr: &str) -> String {
+        match dt {
+            DType::F32 | DType::Complex64 => expr.to_string(),
+            DType::Bf16 => format!("fa_bf16_to_f32({expr})"),
+            DType::F16 => format!("fa_f16_to_f32({expr})"),
+            _ => unreachable!("fusion only supports floating-point/complex dtypes"),
+        }
+    }
+
+    fn c_store_expr(dt: DType, val_expr: &str) -> String {
+        match dt {
+            DType::F32 | DType::Complex64 => val_expr.to_string(),
+            DType::Bf16 => format!("fa_f32_to_bf16({val_expr})"),
+            DType::F16 => format!("fa_f32_to_f16({val_expr})"),
+            _ => unreachable!("fusion only supports floating-point/complex dtypes"),
+        }
+    }
+
+    fn c_sgd_next_expr(dt: DType, cur_p: &str, grad_val: &str) -> String {
+        if dt == DType::Complex64 {
+            format!(
+                "make_float2(__fsub_rn(({cur_p}).x, __fmul_rn(rate, ({grad_val}).x)), __fsub_rn(({cur_p}).y, __fmul_rn(rate, ({grad_val}).y)))"
+            )
+        } else {
+            c_store_expr(
+                dt,
+                &format!("__fsub_rn({cur_p}, __fmul_rn(rate, {grad_val}))"),
+            )
+        }
     }
 
     fn unary_fwd_expr(op: UnaryOp, x: &str) -> String {
@@ -2833,7 +3919,32 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
         }
     }
 
+    fn region_offsets_fit_i32(region: &RegionPlan) -> bool {
+        if region.total_domain > u32::MAX as usize {
+            return false;
+        }
+        let k = region.k_dim;
+        for ins in &region.instrs {
+            if let FwdInstr::LoadExt { map, .. } = ins {
+                let mut max_abs: i128 = (map.offset as i128).abs();
+                for (&d, &s) in region.domain.iter().zip(&map.strides) {
+                    if d > 1 {
+                        max_abs += (d as i128 - 1) * (s as i128).abs();
+                    }
+                }
+                if map.has_k && k > 1 {
+                    max_abs += (k as i128 - 1) * (map.k_stride as i128).abs();
+                }
+                if max_abs > i32::MAX as i128 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Emit coordinate decoding expressions from `(g, m)` into `c_0, c_1, ..., c_{R-1}`.
+    /// Uses 32-bit `unsigned int` division/modulo whenever `total_domain <= u32::MAX`.
     fn emit_decode_coords(
         out: &mut String,
         region: &RegionPlan,
@@ -2842,39 +3953,81 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
         m_var: &str,
     ) {
         let rank = region.domain.len();
+        let use_u32 = region.total_domain <= u32::MAX as usize;
+        let use_i32_coord = region_offsets_fit_i32(region);
+        let c_ty = if use_i32_coord { "int" } else { "i64" };
         for a in 0..rank {
-            let _ = writeln!(out, "{indent}i64 c_{a} = 0;");
+            let _ = writeln!(out, "{indent}{c_ty} c_{a} = 0;");
         }
         if !region.kept_axes.is_empty() {
-            let _ = writeln!(out, "{indent}{{ i64 rem = {g_var};");
-            for (idx, &a) in region.kept_axes.iter().rev().enumerate() {
-                let dim = region.domain[a];
-                if idx + 1 == region.kept_axes.len() {
-                    let _ = writeln!(out, "{indent}  c_{a} = rem;");
-                } else {
-                    let _ = writeln!(out, "{indent}  c_{a} = rem % {dim}LL; rem /= {dim}LL;");
+            if use_u32 {
+                let _ = writeln!(
+                    out,
+                    "{indent}{{ unsigned int rem = (unsigned int)({g_var});"
+                );
+                for (idx, &a) in region.kept_axes.iter().rev().enumerate() {
+                    let dim = region.domain[a] as u32;
+                    if idx + 1 == region.kept_axes.len() {
+                        let _ = writeln!(out, "{indent}  c_{a} = ({c_ty})rem;");
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{indent}  c_{a} = ({c_ty})(rem % {dim}u); rem /= {dim}u;"
+                        );
+                    }
                 }
+                let _ = writeln!(out, "{indent}}}");
+            } else {
+                let _ = writeln!(out, "{indent}{{ i64 rem = {g_var};");
+                for (idx, &a) in region.kept_axes.iter().rev().enumerate() {
+                    let dim = region.domain[a];
+                    if idx + 1 == region.kept_axes.len() {
+                        let _ = writeln!(out, "{indent}  c_{a} = rem;");
+                    } else {
+                        let _ = writeln!(out, "{indent}  c_{a} = rem % {dim}LL; rem /= {dim}LL;");
+                    }
+                }
+                let _ = writeln!(out, "{indent}}}");
             }
-            let _ = writeln!(out, "{indent}}}");
         }
         if !region.red_axes.is_empty() {
-            let _ = writeln!(out, "{indent}{{ i64 rem = {m_var};");
-            for (idx, &a) in region.red_axes.iter().rev().enumerate() {
-                let dim = region.domain[a];
-                if idx + 1 == region.red_axes.len() {
-                    let _ = writeln!(out, "{indent}  c_{a} = rem;");
-                } else {
-                    let _ = writeln!(out, "{indent}  c_{a} = rem % {dim}LL; rem /= {dim}LL;");
+            if use_u32 {
+                let _ = writeln!(
+                    out,
+                    "{indent}{{ unsigned int rem = (unsigned int)({m_var});"
+                );
+                for (idx, &a) in region.red_axes.iter().rev().enumerate() {
+                    let dim = region.domain[a] as u32;
+                    if idx + 1 == region.red_axes.len() {
+                        let _ = writeln!(out, "{indent}  c_{a} = ({c_ty})rem;");
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{indent}  c_{a} = ({c_ty})(rem % {dim}u); rem /= {dim}u;"
+                        );
+                    }
                 }
+                let _ = writeln!(out, "{indent}}}");
+            } else {
+                let _ = writeln!(out, "{indent}{{ i64 rem = {m_var};");
+                for (idx, &a) in region.red_axes.iter().rev().enumerate() {
+                    let dim = region.domain[a];
+                    if idx + 1 == region.red_axes.len() {
+                        let _ = writeln!(out, "{indent}  c_{a} = rem;");
+                    } else {
+                        let _ = writeln!(out, "{indent}  c_{a} = rem % {dim}LL; rem /= {dim}LL;");
+                    }
+                }
+                let _ = writeln!(out, "{indent}}}");
             }
-            let _ = writeln!(out, "{indent}}}");
         }
     }
 
-    fn affine_offset_expr(map: &AffineMap, k_expr: Option<usize>) -> String {
+    fn affine_offset_expr(map: &AffineMap, k_expr: Option<usize>, use_i32: bool) -> String {
+        let suf = if use_i32 { "" } else { "LL" };
         let mut terms = Vec::new();
         if map.offset != 0 {
-            terms.push(format!("{}LL", map.offset));
+            terms.push(format!("{}{suf}", map.offset));
         }
         for (a, &s) in map.strides.iter().enumerate() {
             if s == 1 {
@@ -2882,21 +4035,518 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
             } else if s == -1 {
                 terms.push(format!("(-c_{a})"));
             } else if s != 0 {
-                terms.push(format!("(c_{a} * {s}LL)"));
+                terms.push(format!("(c_{a} * {s}{suf})"));
             }
         }
         if let Some(kk) = k_expr {
             if map.has_k && kk != 0 {
                 let off = kk as isize * map.k_stride;
                 if off != 0 {
-                    terms.push(format!("({off}LL)"));
+                    terms.push(format!("({off}{suf})"));
                 }
             }
         }
         if terms.is_empty() {
-            "0LL".to_string()
+            format!("0{suf}")
         } else {
             terms.join(" + ")
+        }
+    }
+
+    fn is_flat_contiguous_map(region: &RegionPlan, map: &AffineMap) -> bool {
+        if map.offset != 0 || map.has_k {
+            return false;
+        }
+        let mut exp = 1isize;
+        for a in (0..region.domain.len()).rev() {
+            if region.domain[a] > 1 && map.strides[a] != exp {
+                return false;
+            }
+            exp *= region.domain[a] as isize;
+        }
+        true
+    }
+
+    fn is_scalar_broadcast_map(region: &RegionPlan, map: &AffineMap) -> bool {
+        !map.has_k
+            && region
+                .domain
+                .iter()
+                .zip(&map.strides)
+                .all(|(&d, &s)| d <= 1 || s == 0)
+    }
+
+    fn detect_vec_width(region: &RegionPlan, is_flat_tail: bool) -> usize {
+        if region.k_dim != 1 || region.red_axes.is_empty() {
+            return 1;
+        }
+        if is_flat_tail {
+            let mut vec_dts = Vec::new();
+            for ins in &region.instrs {
+                if let FwdInstr::LoadExt { ext, map } = ins {
+                    if is_flat_contiguous_map(region, map) {
+                        vec_dts.push(region.exts[*ext].dtype);
+                    } else if is_scalar_broadcast_map(region, map)
+                        && region.exts[*ext].role == ExtRole::ReadOnly
+                    {
+                        continue;
+                    } else {
+                        return 1;
+                    }
+                }
+            }
+            if vec_dts.is_empty() {
+                return 1;
+            }
+            let n = region.total_domain;
+            if vec_dts
+                .iter()
+                .all(|&d| matches!(d, DType::Bf16 | DType::F16))
+                && n % 8 == 0
+            {
+                return 8;
+            }
+            if vec_dts.iter().all(|&d| d == DType::Complex64) && n % 2 == 0 {
+                return 2;
+            }
+            if vec_dts
+                .iter()
+                .all(|&d| matches!(d, DType::F32 | DType::Bf16 | DType::F16))
+                && n % 4 == 0
+            {
+                return 4;
+            }
+            return 1;
+        }
+        let inner_red = *region.red_axes.last().unwrap();
+        let inner_dim = region.domain[inner_red];
+        let mut vec_loads: Vec<(DType, &AffineMap)> = Vec::new();
+        for ins in &region.instrs {
+            if let FwdInstr::LoadExt { ext, map } = ins {
+                let role = region.exts[*ext].role;
+                if role == ExtRole::GroupKept {
+                    if map.has_k {
+                        return 1;
+                    }
+                    continue;
+                }
+                if map.has_k {
+                    return 1;
+                }
+                if map.strides[inner_red] == 0 {
+                    if matches!(role, ExtRole::BarrierOut | ExtRole::FullElementwise) {
+                        return 1;
+                    }
+                    continue;
+                }
+                if map.strides[inner_red] == 1 && role != ExtRole::SmallGlobal {
+                    vec_loads.push((region.exts[*ext].dtype, map));
+                } else {
+                    return 1;
+                }
+            }
+        }
+        if vec_loads.is_empty() {
+            return 1;
+        }
+        let cand = if vec_loads
+            .iter()
+            .all(|&(d, _)| matches!(d, DType::Bf16 | DType::F16))
+            && inner_dim % 8 == 0
+        {
+            8
+        } else if vec_loads.iter().all(|&(d, _)| d == DType::Complex64) && inner_dim % 2 == 0 {
+            2
+        } else if vec_loads
+            .iter()
+            .all(|&(d, _)| matches!(d, DType::F32 | DType::Bf16 | DType::F16))
+            && inner_dim % 4 == 0
+        {
+            4
+        } else {
+            return 1;
+        };
+        let cv = cand as isize;
+        for &(_, map) in &vec_loads {
+            if map.offset % cv != 0 {
+                return 1;
+            }
+            for (a, &s) in map.strides.iter().enumerate() {
+                if a != inner_red && region.domain[a] > 1 && s % cv != 0 {
+                    return 1;
+                }
+            }
+        }
+        cand
+    }
+
+    fn vec_io_tag(dt: DType, vec_w: usize) -> &'static str {
+        match (dt, vec_w) {
+            (DType::Bf16, 8) => "bf16x8",
+            (DType::Bf16, 4) => "bf16x4",
+            (DType::F16, 8) => "f16x8",
+            (DType::F16, 4) => "f16x4",
+            (DType::F32, 4) => "f32x4",
+            (DType::Complex64, 2) => "c64x2",
+            _ => unreachable!("unexpected vector dtype/width combination"),
+        }
+    }
+
+    fn emit_aligned16_expr(region: &RegionPlan, is_flat_tail: bool) -> String {
+        let inner_red = *region.red_axes.last().unwrap();
+        let mut ptrs = Vec::new();
+        for ins in &region.instrs {
+            if let FwdInstr::LoadExt { ext, map } = ins {
+                let is_vec = if is_flat_tail {
+                    is_flat_contiguous_map(region, map)
+                } else {
+                    region.exts[*ext].role != ExtRole::GroupKept && map.strides[inner_red] == 1
+                };
+                if is_vec {
+                    let e_ptr = format!("(u64)ext_{ext}");
+                    if !ptrs.contains(&e_ptr) {
+                        ptrs.push(e_ptr);
+                    }
+                    if region.exts[*ext].grad_slot.is_some() {
+                        let g_ptr = format!("(u64)grad_{ext}");
+                        if !ptrs.contains(&g_ptr) {
+                            ptrs.push(g_ptr);
+                        }
+                    }
+                }
+            }
+        }
+        if ptrs.is_empty() {
+            "true".to_string()
+        } else {
+            format!("((({}) & 15ULL) == 0ULL)", ptrs.join(" | "))
+        }
+    }
+
+    /// Emit 128-bit vectorized `vec_w`-lane forward+backward SSA evaluation (`k == 1`).
+    #[allow(clippy::too_many_arguments)]
+    fn emit_vec_point_ssa(
+        out: &mut String,
+        region: &RegionPlan,
+        indent: &str,
+        d_root_var: &str,
+        preload_group_regs: bool,
+        is_flat_tail: bool,
+        vec_w: usize,
+        flat_base_var: Option<&str>,
+    ) {
+        let n_instrs = region.instrs.len();
+        let inner_red = *region.red_axes.last().unwrap();
+        let use_i32 = region_offsets_fit_i32(region);
+        let idx_ty = if use_i32 { "int" } else { "i64" };
+        let mut is_vec_load = vec![false; n_instrs];
+
+        // 1. Vectorized 128-bit loads & broadcast scalar preloads before lane loop.
+        for r in 0..n_instrs {
+            if let FwdInstr::LoadExt { ext, map } = &region.instrs[r] {
+                let ext_dt = region.exts[*ext].dtype;
+                let rty = c_reg_type(ext_dt);
+                let vec_ld = if is_flat_tail {
+                    is_flat_contiguous_map(region, map)
+                } else {
+                    region.exts[*ext].role != ExtRole::GroupKept && map.strides[inner_red] == 1
+                };
+                is_vec_load[r] = vec_ld;
+                if vec_ld {
+                    let tag = vec_io_tag(ext_dt, vec_w);
+                    if let Some(base_var) = flat_base_var {
+                        let _ = writeln!(out, "{indent}{rty} fv_{r}[{vec_w}];");
+                        let _ = writeln!(
+                            out,
+                            "{indent}fa_load_{tag}(ext_{ext} + {base_var}, fv_{r});"
+                        );
+                    } else {
+                        let off = affine_offset_expr(map, None, use_i32);
+                        let _ = writeln!(out, "{indent}const {idx_ty} off_{r} = {off};");
+                        let _ = writeln!(out, "{indent}{rty} fv_{r}[{vec_w}];");
+                        let _ =
+                            writeln!(out, "{indent}fa_load_{tag}(ext_{ext} + off_{r}, fv_{r});");
+                    }
+                    if region.req_grad[r]
+                        && matches!(
+                            region.exts[*ext].role,
+                            ExtRole::BarrierOut | ExtRole::FullElementwise
+                        )
+                    {
+                        let _ = writeln!(out, "{indent}{rty} gv_{r}[{vec_w}];");
+                        if region.exts[*ext].update_sgd {
+                            let _ = writeln!(out, "{indent}{rty} pv_{r}[{vec_w}];");
+                        }
+                    }
+                } else if preload_group_regs && region.exts[*ext].role == ExtRole::GroupKept {
+                    let _ = writeln!(out, "{indent}{rty} fb_{r} = gp_{ext};");
+                } else {
+                    let off = if is_flat_tail {
+                        format!("{}{}", map.offset, if use_i32 { "" } else { "LL" })
+                    } else {
+                        affine_offset_expr(map, None, use_i32)
+                    };
+                    let _ = writeln!(out, "{indent}const {idx_ty} off_{r} = {off};");
+                    let loaded = c_load_expr(ext_dt, &format!("ext_{ext}[off_{r}]"));
+                    let _ = writeln!(out, "{indent}{rty} fb_{r} = {loaded};");
+                }
+            }
+        }
+
+        // 2. Unrolled per-lane forward + reverse SSA arithmetic in registers.
+        let _ = writeln!(out, "{indent}#pragma unroll");
+        let _ = writeln!(out, "{indent}for (int vl = 0; vl < {vec_w}; ++vl) {{");
+        let inner_indent = format!("{indent}    ");
+        for r in 0..n_instrs {
+            match &region.instrs[r] {
+                FwdInstr::LoadExt { ext, .. } => {
+                    let rty = c_reg_type(region.exts[*ext].dtype);
+                    if is_vec_load[r] {
+                        let _ = writeln!(out, "{inner_indent}{rty} f_{r}_0 = fv_{r}[vl];");
+                    } else {
+                        let _ = writeln!(out, "{inner_indent}{rty} f_{r}_0 = fb_{r};");
+                    }
+                }
+                FwdInstr::Cast { src, dst_dtype } => {
+                    let s = format!("f_{src}_0");
+                    let expr = if *dst_dtype == DType::F32 {
+                        s
+                    } else {
+                        c_load_expr(*dst_dtype, &c_store_expr(*dst_dtype, &s))
+                    };
+                    let _ = writeln!(out, "{inner_indent}float f_{r}_0 = {expr};");
+                }
+                FwdInstr::ComplexConj { src } => {
+                    let _ = writeln!(out, "{inner_indent}float2 f_{r}_0 = fa_c_conj(f_{src}_0);");
+                }
+                FwdInstr::ComplexBinary { op, lhs, rhs } => {
+                    let expr = match op {
+                        ComplexBinaryOp::Add => format!("fa_c_add(f_{lhs}_0, f_{rhs}_0)"),
+                        ComplexBinaryOp::Sub => format!("fa_c_sub(f_{lhs}_0, f_{rhs}_0)"),
+                        ComplexBinaryOp::Mul => format!("fa_c_mul(f_{lhs}_0, f_{rhs}_0)"),
+                    };
+                    let _ = writeln!(out, "{inner_indent}float2 f_{r}_0 = {expr};");
+                }
+                FwdInstr::ComplexAbs { src, eps } => {
+                    let bits = eps.to_bits();
+                    let _ = writeln!(
+                        out,
+                        "{inner_indent}float f_{r}_0 = fa_c_abs(f_{src}_0, __uint_as_float(0x{bits:08x}u));"
+                    );
+                }
+                FwdInstr::Unary { op, src } => {
+                    let expr = unary_fwd_expr(*op, &format!("f_{src}_0"));
+                    let _ = writeln!(out, "{inner_indent}float f_{r}_0 = {expr};");
+                }
+                FwdInstr::Binary { op, lhs, rhs } => {
+                    let expr = binary_fwd_expr(*op, &format!("f_{lhs}_0"), &format!("f_{rhs}_0"));
+                    let _ = writeln!(out, "{inner_indent}float f_{r}_0 = {expr};");
+                }
+                FwdInstr::SmallReduce { .. } => unreachable!("vector path requires k == 1"),
+            }
+        }
+
+        let mut adj_declared = vec![false; n_instrs];
+        let last = n_instrs - 1;
+        let _ = writeln!(out, "{inner_indent}float a_{last}_0 = {d_root_var};");
+        adj_declared[last] = true;
+
+        for r in (0..n_instrs).rev() {
+            if !region.req_grad[r] || !adj_declared[r] {
+                continue;
+            }
+            match &region.instrs[r] {
+                FwdInstr::LoadExt { ext, .. } => {
+                    let ext_dt = region.exts[*ext].dtype;
+                    match region.exts[*ext].role {
+                        ExtRole::ReadOnly => {}
+                        ExtRole::GroupKept => {
+                            if ext_dt == DType::Complex64 {
+                                let _ = writeln!(
+                                    out,
+                                    "{inner_indent}gacc_{ext} = fa_c_add(gacc_{ext}, a_{r}_0);"
+                                );
+                            } else {
+                                let _ = writeln!(out, "{inner_indent}gacc_{ext} += a_{r}_0;");
+                            }
+                        }
+                        ExtRole::SmallGlobal => {
+                            if ext_dt == DType::Complex64 {
+                                let _ = writeln!(
+                                    out,
+                                    "{inner_indent}sacc_{ext}[off_{r}] = fa_c_add(sacc_{ext}[off_{r}], a_{r}_0);"
+                                );
+                            } else {
+                                let _ =
+                                    writeln!(out, "{inner_indent}sacc_{ext}[off_{r}] += a_{r}_0;");
+                            }
+                        }
+                        ExtRole::BarrierOut | ExtRole::FullElementwise => {
+                            let _ = writeln!(out, "{inner_indent}gv_{r}[vl] = a_{r}_0;");
+                            if region.exts[*ext].update_sgd {
+                                if ext_dt == DType::Complex64 {
+                                    let _ = writeln!(
+                                        out,
+                                        "{inner_indent}pv_{r}[vl] = make_float2(__fsub_rn(f_{r}_0.x, __fmul_rn(rate, a_{r}_0.x)), __fsub_rn(f_{r}_0.y, __fmul_rn(rate, a_{r}_0.y)));"
+                                    );
+                                } else {
+                                    let _ = writeln!(
+                                        out,
+                                        "{inner_indent}pv_{r}[vl] = __fsub_rn(f_{r}_0, __fmul_rn(rate, a_{r}_0));"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                FwdInstr::Cast { src, .. } => {
+                    if region.req_grad[*src] {
+                        if !adj_declared[*src] {
+                            let _ = writeln!(out, "{inner_indent}float a_{src}_0 = a_{r}_0;");
+                            adj_declared[*src] = true;
+                        } else {
+                            let _ = writeln!(out, "{inner_indent}a_{src}_0 += a_{r}_0;");
+                        }
+                    }
+                }
+                FwdInstr::ComplexConj { src } => {
+                    if region.req_grad[*src] {
+                        let expr = format!("fa_c_conj(a_{r}_0)");
+                        if !adj_declared[*src] {
+                            let _ = writeln!(out, "{inner_indent}float2 a_{src}_0 = {expr};");
+                            adj_declared[*src] = true;
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "{inner_indent}a_{src}_0 = fa_c_add(a_{src}_0, {expr});"
+                            );
+                        }
+                    }
+                }
+                FwdInstr::ComplexBinary { op, lhs, rhs } => {
+                    if region.req_grad[*lhs] {
+                        let expr = match op {
+                            ComplexBinaryOp::Add | ComplexBinaryOp::Sub => format!("a_{r}_0"),
+                            ComplexBinaryOp::Mul => format!("fa_c_conj_mul(a_{r}_0, f_{rhs}_0)"),
+                        };
+                        if !adj_declared[*lhs] {
+                            let _ = writeln!(out, "{inner_indent}float2 a_{lhs}_0 = {expr};");
+                            adj_declared[*lhs] = true;
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "{inner_indent}a_{lhs}_0 = fa_c_add(a_{lhs}_0, {expr});"
+                            );
+                        }
+                    }
+                    if region.req_grad[*rhs] {
+                        let expr = match op {
+                            ComplexBinaryOp::Add => format!("a_{r}_0"),
+                            ComplexBinaryOp::Sub => {
+                                format!("make_float2(fa_neg(a_{r}_0.x), fa_neg(a_{r}_0.y))")
+                            }
+                            ComplexBinaryOp::Mul => format!("fa_c_conj_mul(a_{r}_0, f_{lhs}_0)"),
+                        };
+                        if !adj_declared[*rhs] {
+                            let _ = writeln!(out, "{inner_indent}float2 a_{rhs}_0 = {expr};");
+                            adj_declared[*rhs] = true;
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "{inner_indent}a_{rhs}_0 = fa_c_add(a_{rhs}_0, {expr});"
+                            );
+                        }
+                    }
+                }
+                FwdInstr::ComplexAbs { src, .. } => {
+                    if region.req_grad[*src] {
+                        let expr = format!("fa_c_abs_bwd(f_{src}_0, f_{r}_0, a_{r}_0)");
+                        if !adj_declared[*src] {
+                            let _ = writeln!(out, "{inner_indent}float2 a_{src}_0 = {expr};");
+                            adj_declared[*src] = true;
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "{inner_indent}a_{src}_0 = fa_c_add(a_{src}_0, {expr});"
+                            );
+                        }
+                    }
+                }
+                FwdInstr::Unary { op, src } => {
+                    if region.req_grad[*src] {
+                        let expr = unary_bwd_expr(
+                            *op,
+                            &format!("f_{src}_0"),
+                            &format!("f_{r}_0"),
+                            &format!("a_{r}_0"),
+                        );
+                        if !adj_declared[*src] {
+                            let _ = writeln!(out, "{inner_indent}float a_{src}_0 = {expr};");
+                            adj_declared[*src] = true;
+                        } else {
+                            let _ = writeln!(out, "{inner_indent}a_{src}_0 += {expr};");
+                        }
+                    }
+                }
+                FwdInstr::Binary { op, lhs, rhs } => {
+                    if region.req_grad[*lhs] {
+                        let expr = binary_bwd_expr(
+                            *op,
+                            true,
+                            &format!("f_{lhs}_0"),
+                            &format!("f_{rhs}_0"),
+                            &format!("a_{r}_0"),
+                        );
+                        if !adj_declared[*lhs] {
+                            let _ = writeln!(out, "{inner_indent}float a_{lhs}_0 = {expr};");
+                            adj_declared[*lhs] = true;
+                        } else {
+                            let _ = writeln!(out, "{inner_indent}a_{lhs}_0 += {expr};");
+                        }
+                    }
+                    if region.req_grad[*rhs] {
+                        let expr = binary_bwd_expr(
+                            *op,
+                            false,
+                            &format!("f_{lhs}_0"),
+                            &format!("f_{rhs}_0"),
+                            &format!("a_{r}_0"),
+                        );
+                        if !adj_declared[*rhs] {
+                            let _ = writeln!(out, "{inner_indent}float a_{rhs}_0 = {expr};");
+                            adj_declared[*rhs] = true;
+                        } else {
+                            let _ = writeln!(out, "{inner_indent}a_{rhs}_0 += {expr};");
+                        }
+                    }
+                }
+                FwdInstr::SmallReduce { .. } => unreachable!("vector path requires k == 1"),
+            }
+        }
+        let _ = writeln!(out, "{indent}}}");
+
+        // 3. Vectorized 128-bit stores for BarrierOut / FullElementwise gradients and SGD weights.
+        for r in 0..n_instrs {
+            if !is_vec_load[r] || !region.req_grad[r] || !adj_declared[r] {
+                continue;
+            }
+            if let FwdInstr::LoadExt { ext, .. } = &region.instrs[r] {
+                if !matches!(
+                    region.exts[*ext].role,
+                    ExtRole::BarrierOut | ExtRole::FullElementwise
+                ) {
+                    continue;
+                }
+                let ext_dt = region.exts[*ext].dtype;
+                let tag = vec_io_tag(ext_dt, vec_w);
+                let off_s = flat_base_var
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("off_{r}"));
+                let _ = writeln!(out, "{indent}fa_store_{tag}(grad_{ext} + {off_s}, gv_{r});");
+                if region.exts[*ext].update_sgd {
+                    let _ = writeln!(out, "{indent}fa_store_{tag}(ext_{ext} + {off_s}, pv_{r});");
+                }
+            }
         }
     }
 
@@ -2910,18 +4560,21 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
     ) {
         let k = region.k_dim;
         let n_instrs = region.instrs.len();
+        let use_i32 = region_offsets_fit_i32(region);
 
         // Forward SSA instructions
         for r in 0..n_instrs {
             let vec_len = if region.is_vec[r] { k } else { 1 };
             match &region.instrs[r] {
                 FwdInstr::LoadExt { ext, map } => {
+                    let ext_dt = region.exts[*ext].dtype;
+                    let rty = c_reg_type(ext_dt);
                     if preload_group_regs
                         && region.exts[*ext].role == ExtRole::GroupKept
                         && !map.has_k
                     {
                         for kk in 0..vec_len {
-                            let _ = writeln!(out, "{indent}float f_{r}_{kk} = gp_{ext};");
+                            let _ = writeln!(out, "{indent}{rty} f_{r}_{kk} = gp_{ext};");
                         }
                     } else if region.exts[*ext].role == ExtRole::SmallGlobal
                         && region.exts[*ext].param_len <= 8
@@ -2930,10 +4583,13 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                             let off = affine_offset_expr(
                                 map,
                                 if region.is_vec[r] { Some(kk) } else { None },
+                                use_i32,
                             );
-                            let _ = writeln!(out, "{indent}float f_{r}_{kk} = ext_{ext}[{off}];");
+                            let loaded = c_load_expr(ext_dt, &format!("ext_{ext}[{off}]"));
+                            let _ = writeln!(out, "{indent}{rty} f_{r}_{kk} = {loaded};");
                         }
-                    } else if region.is_vec[r]
+                    } else if ext_dt == DType::F32
+                        && region.is_vec[r]
                         && k == 2
                         && map.has_k
                         && map.k_stride == 1
@@ -2941,7 +4597,7 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                         && map.strides.iter().all(|&s| s % 2 == 0)
                     {
                         // Coalesced aligned float2 load!
-                        let base_off = affine_offset_expr(map, Some(0));
+                        let base_off = affine_offset_expr(map, Some(0), use_i32);
                         let _ = writeln!(
                             out,
                             "{indent}float2 tmp2_{r} = reinterpret_cast<const float2*>(ext_{ext})[({base_off}) >> 1];"
@@ -2955,10 +4611,41 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                             let off = affine_offset_expr(
                                 map,
                                 if region.is_vec[r] { Some(kk) } else { None },
+                                use_i32,
                             );
-                            let _ = writeln!(out, "{indent}float f_{r}_{kk} = ext_{ext}[{off}];");
+                            let loaded = c_load_expr(ext_dt, &format!("ext_{ext}[{off}]"));
+                            let _ = writeln!(out, "{indent}{rty} f_{r}_{kk} = {loaded};");
                         }
                     }
+                }
+                FwdInstr::Cast { src, dst_dtype } => {
+                    for kk in 0..vec_len {
+                        let s = format!("f_{src}_{kk}");
+                        let expr = if *dst_dtype == DType::F32 {
+                            s
+                        } else {
+                            c_load_expr(*dst_dtype, &c_store_expr(*dst_dtype, &s))
+                        };
+                        let _ = writeln!(out, "{indent}float f_{r}_{kk} = {expr};");
+                    }
+                }
+                FwdInstr::ComplexConj { src } => {
+                    let _ = writeln!(out, "{indent}float2 f_{r}_0 = fa_c_conj(f_{src}_0);");
+                }
+                FwdInstr::ComplexBinary { op, lhs, rhs } => {
+                    let expr = match op {
+                        ComplexBinaryOp::Add => format!("fa_c_add(f_{lhs}_0, f_{rhs}_0)"),
+                        ComplexBinaryOp::Sub => format!("fa_c_sub(f_{lhs}_0, f_{rhs}_0)"),
+                        ComplexBinaryOp::Mul => format!("fa_c_mul(f_{lhs}_0, f_{rhs}_0)"),
+                    };
+                    let _ = writeln!(out, "{indent}float2 f_{r}_0 = {expr};");
+                }
+                FwdInstr::ComplexAbs { src, eps } => {
+                    let bits = eps.to_bits();
+                    let _ = writeln!(
+                        out,
+                        "{indent}float f_{r}_0 = fa_c_abs(f_{src}_0, __uint_as_float(0x{bits:08x}u));"
+                    );
                 }
                 FwdInstr::Unary { op, src } => {
                     for kk in 0..vec_len {
@@ -3002,51 +4689,144 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
             }
             let vec_len = if region.is_vec[r] { k } else { 1 };
             match &region.instrs[r] {
-                FwdInstr::LoadExt { ext, map } => match region.exts[*ext].role {
-                    ExtRole::ReadOnly => {}
-                    ExtRole::GroupKept => {
-                        for kk in 0..vec_len {
-                            let _ = writeln!(out, "{indent}gacc_{ext} += a_{r}_{kk};");
-                        }
-                    }
-                    ExtRole::SmallGlobal => {
-                        let param_len = region.exts[*ext].param_len;
-                        if region.is_vec[r]
-                            && map.has_k
-                            && map.offset == 0
-                            && map.strides.iter().all(|&s| s == 0)
-                            && map.k_stride == 1
-                            && param_len == k
-                        {
-                            for kk in 0..k {
-                                let _ = writeln!(out, "{indent}sacc_{ext}[{kk}] += a_{r}_{kk};");
+                FwdInstr::LoadExt { ext, map } => {
+                    let ext_dt = region.exts[*ext].dtype;
+                    match region.exts[*ext].role {
+                        ExtRole::ReadOnly => {}
+                        ExtRole::GroupKept => {
+                            for kk in 0..vec_len {
+                                if ext_dt == DType::Complex64 {
+                                    let _ = writeln!(
+                                        out,
+                                        "{indent}gacc_{ext} = fa_c_add(gacc_{ext}, a_{r}_{kk});"
+                                    );
+                                } else {
+                                    let _ = writeln!(out, "{indent}gacc_{ext} += a_{r}_{kk};");
+                                }
                             }
-                        } else {
+                        }
+                        ExtRole::SmallGlobal => {
+                            let param_len = region.exts[*ext].param_len;
+                            if region.is_vec[r]
+                                && map.has_k
+                                && map.offset == 0
+                                && map.strides.iter().all(|&s| s == 0)
+                                && map.k_stride == 1
+                                && param_len == k
+                            {
+                                for kk in 0..k {
+                                    let _ =
+                                        writeln!(out, "{indent}sacc_{ext}[{kk}] += a_{r}_{kk};");
+                                }
+                            } else {
+                                for kk in 0..vec_len {
+                                    let off = affine_offset_expr(
+                                        map,
+                                        if region.is_vec[r] { Some(kk) } else { None },
+                                        use_i32,
+                                    );
+                                    if ext_dt == DType::Complex64 {
+                                        let _ = writeln!(
+                                            out,
+                                            "{indent}sacc_{ext}[{off}] = fa_c_add(sacc_{ext}[{off}], a_{r}_{kk});"
+                                        );
+                                    } else {
+                                        let _ = writeln!(
+                                            out,
+                                            "{indent}sacc_{ext}[{off}] += a_{r}_{kk};"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        ExtRole::BarrierOut | ExtRole::FullElementwise => {
                             for kk in 0..vec_len {
                                 let off = affine_offset_expr(
                                     map,
                                     if region.is_vec[r] { Some(kk) } else { None },
+                                    use_i32,
                                 );
-                                let _ = writeln!(out, "{indent}sacc_{ext}[{off}] += a_{r}_{kk};");
+                                let grad_val = c_store_expr(ext_dt, &format!("a_{r}_{kk}"));
+                                let _ = writeln!(out, "{indent}grad_{ext}[{off}] = {grad_val};");
+                                if region.exts[*ext].update_sgd {
+                                    let next_p = c_sgd_next_expr(
+                                        ext_dt,
+                                        &format!("f_{r}_{kk}"),
+                                        &format!("a_{r}_{kk}"),
+                                    );
+                                    let _ = writeln!(out, "{indent}ext_{ext}[{off}] = {next_p};");
+                                }
                             }
                         }
                     }
-                    ExtRole::BarrierOut | ExtRole::FullElementwise => {
+                }
+                FwdInstr::Cast { src, .. } => {
+                    if region.req_grad[*src] {
                         for kk in 0..vec_len {
-                            let off = affine_offset_expr(
-                                map,
-                                if region.is_vec[r] { Some(kk) } else { None },
-                            );
-                            let _ = writeln!(out, "{indent}grad_{ext}[{off}] = a_{r}_{kk};");
-                            if region.exts[*ext].update_sgd {
-                                let _ = writeln!(
-                                    out,
-                                    "{indent}ext_{ext}[{off}] = __fsub_rn(ext_{ext}[{off}], __fmul_rn(rate, a_{r}_{kk}));"
-                                );
+                            if !adj_declared[*src] {
+                                let _ = writeln!(out, "{indent}float a_{src}_{kk} = a_{r}_{kk};");
+                            } else {
+                                let _ = writeln!(out, "{indent}a_{src}_{kk} += a_{r}_{kk};");
                             }
                         }
+                        adj_declared[*src] = true;
                     }
-                },
+                }
+                FwdInstr::ComplexConj { src } => {
+                    if region.req_grad[*src] {
+                        let expr = format!("fa_c_conj(a_{r}_0)");
+                        if !adj_declared[*src] {
+                            let _ = writeln!(out, "{indent}float2 a_{src}_0 = {expr};");
+                            adj_declared[*src] = true;
+                        } else {
+                            let _ =
+                                writeln!(out, "{indent}a_{src}_0 = fa_c_add(a_{src}_0, {expr});");
+                        }
+                    }
+                }
+                FwdInstr::ComplexBinary { op, lhs, rhs } => {
+                    if region.req_grad[*lhs] {
+                        let expr = match op {
+                            ComplexBinaryOp::Add | ComplexBinaryOp::Sub => format!("a_{r}_0"),
+                            ComplexBinaryOp::Mul => format!("fa_c_conj_mul(a_{r}_0, f_{rhs}_0)"),
+                        };
+                        if !adj_declared[*lhs] {
+                            let _ = writeln!(out, "{indent}float2 a_{lhs}_0 = {expr};");
+                            adj_declared[*lhs] = true;
+                        } else {
+                            let _ =
+                                writeln!(out, "{indent}a_{lhs}_0 = fa_c_add(a_{lhs}_0, {expr});");
+                        }
+                    }
+                    if region.req_grad[*rhs] {
+                        let expr = match op {
+                            ComplexBinaryOp::Add => format!("a_{r}_0"),
+                            ComplexBinaryOp::Sub => {
+                                format!("make_float2(fa_neg(a_{r}_0.x), fa_neg(a_{r}_0.y))")
+                            }
+                            ComplexBinaryOp::Mul => format!("fa_c_conj_mul(a_{r}_0, f_{lhs}_0)"),
+                        };
+                        if !adj_declared[*rhs] {
+                            let _ = writeln!(out, "{indent}float2 a_{rhs}_0 = {expr};");
+                            adj_declared[*rhs] = true;
+                        } else {
+                            let _ =
+                                writeln!(out, "{indent}a_{rhs}_0 = fa_c_add(a_{rhs}_0, {expr});");
+                        }
+                    }
+                }
+                FwdInstr::ComplexAbs { src, .. } => {
+                    if region.req_grad[*src] {
+                        let expr = format!("fa_c_abs_bwd(f_{src}_0, f_{r}_0, a_{r}_0)");
+                        if !adj_declared[*src] {
+                            let _ = writeln!(out, "{indent}float2 a_{src}_0 = {expr};");
+                            adj_declared[*src] = true;
+                        } else {
+                            let _ =
+                                writeln!(out, "{indent}a_{src}_0 = fa_c_add(a_{src}_0, {expr});");
+                        }
+                    }
+                }
                 FwdInstr::Unary { op, src } => {
                     if region.req_grad[*src] {
                         for kk in 0..vec_len {
@@ -3135,18 +4915,21 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
     fn emit_kernel_sig_args(region: &RegionPlan, with_scratch: bool) -> String {
         let mut args = Vec::new();
         for (eid, ext) in region.exts.iter().enumerate() {
+            let ty = c_elem_type(ext.dtype);
             if ext.update_sgd {
-                args.push(format!("float *__restrict__ ext_{eid}"));
+                args.push(format!("{ty} *__restrict__ ext_{eid}"));
             } else {
-                args.push(format!("const float *__restrict__ ext_{eid}"));
+                args.push(format!("const {ty} *__restrict__ ext_{eid}"));
             }
         }
         for (eid, ext) in region.exts.iter().enumerate() {
             if ext.grad_slot.is_some() {
-                args.push(format!("float *__restrict__ grad_{eid}"));
+                let ty = c_elem_type(ext.dtype);
+                args.push(format!("{ty} *__restrict__ grad_{eid}"));
             }
         }
-        args.push("const float *__restrict__ seed_ptr".to_string());
+        let seed_ty = c_elem_type(region.seed_dtype);
+        args.push(format!("const {seed_ty} *__restrict__ seed_ptr"));
         args.push("float rate".to_string());
         if with_scratch {
             args.push("float *__restrict__ scratch".to_string());
@@ -3154,8 +4937,155 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
         args.join(", ")
     }
 
+    fn emit_warp_store_smem(
+        out: &mut String,
+        indent: &str,
+        dt: DType,
+        val_expr: &str,
+        stride: usize,
+        off: &mut usize,
+    ) {
+        if dt == DType::Complex64 {
+            let o0 = *off;
+            let o1 = *off + 1;
+            let _ = writeln!(
+                out,
+                "{indent}{{ float2 wv = fa_warp_sum_c({val_expr}); if (lane == 0) {{ smem[warp * {stride} + {o0}] = wv.x; smem[warp * {stride} + {o1}] = wv.y; }} }}"
+            );
+            *off += 2;
+        } else {
+            let o0 = *off;
+            let _ = writeln!(
+                out,
+                "{indent}{{ float wv = fa_warp_sum({val_expr}); if (lane == 0) smem[warp * {stride} + {o0}] = wv; }}"
+            );
+            *off += 1;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_smem_reduce_and_store(
+        out: &mut String,
+        indent: &str,
+        eid: usize,
+        idx_expr: &str,
+        dt: DType,
+        update_sgd: bool,
+        n_warps: u32,
+        stride: usize,
+        off: &mut usize,
+        preloaded_gp: Option<&str>,
+    ) {
+        if dt == DType::Complex64 {
+            let o0 = *off;
+            let o1 = *off + 1;
+            let _ = writeln!(out, "{indent}{{ float sx = 0.0f, sy = 0.0f;");
+            let _ = writeln!(
+                out,
+                "{indent}  for (int w = 0; w < {n_warps}; ++w) {{ sx += smem[w * {stride} + {o0}]; sy += smem[w * {stride} + {o1}]; }}"
+            );
+            let _ = writeln!(out, "{indent}  float2 sum = make_float2(sx, sy);");
+            let _ = writeln!(out, "{indent}  grad_{eid}[{idx_expr}] = sum;");
+            if update_sgd {
+                let cur_p = preloaded_gp
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("ext_{eid}[{idx_expr}]"));
+                let next_p = c_sgd_next_expr(dt, &cur_p, "sum");
+                let _ = writeln!(out, "{indent}  ext_{eid}[{idx_expr}] = {next_p};");
+            }
+            let _ = writeln!(out, "{indent}}}");
+            *off += 2;
+        } else {
+            let o0 = *off;
+            let _ = writeln!(out, "{indent}{{ float sum = 0.0f;");
+            let _ = writeln!(
+                out,
+                "{indent}  for (int w = 0; w < {n_warps}; ++w) sum += smem[w * {stride} + {o0}];"
+            );
+            let grad_val = c_store_expr(dt, "sum");
+            let _ = writeln!(out, "{indent}  grad_{eid}[{idx_expr}] = {grad_val};");
+            if update_sgd {
+                let cur_p = preloaded_gp
+                    .map(str::to_string)
+                    .unwrap_or_else(|| c_load_expr(dt, &format!("ext_{eid}[{idx_expr}]")));
+                let next_p = c_sgd_next_expr(dt, &cur_p, "sum");
+                let _ = writeln!(out, "{indent}  ext_{eid}[{idx_expr}] = {next_p};");
+            }
+            let _ = writeln!(out, "{indent}}}");
+            *off += 1;
+        }
+    }
+
+    fn emit_small_acc_decls(out: &mut String, region: &RegionPlan, small_exts: &[(usize, usize)]) {
+        for &(eid, plen) in small_exts {
+            let dt = region.exts[eid].dtype;
+            if dt == DType::Complex64 {
+                let _ = writeln!(out, "    float2 sacc_{eid}[{plen}];");
+                let _ = writeln!(
+                    out,
+                    "    for (int j = 0; j < {plen}; ++j) sacc_{eid}[j] = make_float2(0.0f, 0.0f);"
+                );
+            } else {
+                let _ = writeln!(out, "    float sacc_{eid}[{plen}] = {{0.0f}};");
+            }
+        }
+    }
+
+    fn emit_small_finalize_kernel(
+        out: &mut String,
+        region: &RegionPlan,
+        sig: &str,
+        small_exts: &[(usize, usize)],
+        total_small_floats: usize,
+        grid: u32,
+    ) {
+        let _ = writeln!(
+            out,
+            "extern \"C\" __global__ void fa_fused_finalize({sig}) {{"
+        );
+        let _ = writeln!(out, "    __shared__ float smem[8 * {total_small_floats}];");
+        let _ = writeln!(out, "    const int tid = threadIdx.x;");
+        let _ = writeln!(out, "    const int warp = tid >> 5;");
+        let _ = writeln!(out, "    const int lane = tid & 31;");
+        for idx in 0..total_small_floats {
+            let _ = writeln!(
+                out,
+                "    float acc_{idx} = 0.0f; for (int b = tid; b < {grid}; b += 256) acc_{idx} += scratch[(i64)b * {total_small_floats}LL + {idx}LL];"
+            );
+            let _ = writeln!(
+                out,
+                "    acc_{idx} = fa_warp_sum(acc_{idx}); if (lane == 0) smem[warp * {total_small_floats} + {idx}] = acc_{idx};"
+            );
+        }
+        let _ = writeln!(out, "    __syncthreads();");
+        let _ = writeln!(out, "    if (tid == 0) {{");
+        let mut off = 0usize;
+        for &(eid, plen) in small_exts {
+            let ext_dt = region.exts[eid].dtype;
+            for j in 0..plen {
+                let j_str = j.to_string();
+                emit_smem_reduce_and_store(
+                    out,
+                    "        ",
+                    eid,
+                    &j_str,
+                    ext_dt,
+                    region.exts[eid].update_sgd,
+                    8,
+                    total_small_floats,
+                    &mut off,
+                    None,
+                );
+            }
+        }
+        let _ = writeln!(out, "    }}");
+        let _ = writeln!(out, "}}");
+    }
+
     pub(crate) fn emit_cuda_fused_source(plan: &FusedStepPlan) -> CudaFusedSource {
         let region = &plan.region;
+        let uses_low_precision = region_uses_low_precision(region);
+        let uses_complex = region_uses_complex(region);
         let g_len = region.group_len;
         let m_len = region.red_len;
         let n_total = region.total_domain;
@@ -3174,12 +5104,35 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
             .filter(|(_, e)| e.role == ExtRole::SmallGlobal)
             .map(|(i, e)| (i, e.param_len))
             .collect();
-        let total_small: usize = small_exts.iter().map(|&(_, l)| l).sum();
+        let total_group_floats: usize = group_exts
+            .iter()
+            .map(|&eid| ext_float_slots(region.exts[eid].dtype))
+            .sum();
+        let total_small_floats: usize = small_exts
+            .iter()
+            .map(|&(eid, l)| l * ext_float_slots(region.exts[eid].dtype))
+            .sum();
         let has_reductions = !group_exts.is_empty() || !small_exts.is_empty();
+
+        let tail_vec_w = if !has_reductions {
+            detect_vec_width(region, true)
+        } else {
+            1
+        };
+        let group_vec_w = if has_reductions {
+            detect_vec_width(region, false)
+        } else {
+            1
+        };
 
         let topology = if !has_reductions {
             let block = 256u32;
-            let grid = n_total.div_ceil(block as usize).clamp(1, 65535) as u32;
+            let n_iters = if tail_vec_w > 1 {
+                n_total / tail_vec_w
+            } else {
+                n_total
+            };
+            let grid = n_iters.div_ceil(block as usize).clamp(1, 65535) as u32;
             LaunchTopology::BarrierTailOnly { grid, block }
         } else if n_total <= 2048 && g_len <= 256 {
             let warp_per_group = g_len <= 8;
@@ -3192,12 +5145,27 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 block,
                 warp_per_group,
             }
+        } else if g_len >= 64 && m_len >= 1024 && g_len <= 65535 {
+            let block = 256u32;
+            let grid = g_len as u32;
+            let has_finalize = total_small_floats > 0;
+            let scratch_floats = if has_finalize {
+                grid as usize * total_small_floats
+            } else {
+                0
+            };
+            LaunchTopology::BlockPerGroup {
+                grid,
+                block,
+                has_finalize,
+                scratch_floats,
+            }
         } else if g_len >= 64 {
             let block = 256u32; // 8 warps per block
             let grid = g_len.div_ceil(8) as u32;
-            let has_finalize = total_small > 0;
+            let has_finalize = total_small_floats > 0;
             let scratch_floats = if has_finalize {
-                grid as usize * total_small
+                grid as usize * total_small_floats
             } else {
                 0
             };
@@ -3212,7 +5180,7 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
             let target_blocks = (m_len / 1024).clamp(1, 64) as u32;
             let split = target_blocks.min((1024 / g_len.max(1) as u32).max(1));
             let grid = (g_len as u32) * split;
-            let per_block = group_exts.len() + total_small;
+            let per_block = total_group_floats + total_small_floats;
             let scratch_floats = grid as usize * per_block;
             LaunchTopology::SplitBlocksPerGroup {
                 split,
@@ -3223,11 +5191,12 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
         };
 
         let mut out = String::with_capacity(4096);
-        emit_preamble(&mut out);
+        emit_preamble(&mut out, uses_low_precision, uses_complex);
 
+        let seed_f32 = c_load_expr(region.seed_dtype, "seed_ptr[0]");
         let d_root_expr = match region.loss_op {
-            ReduceOp::Sum => "seed_ptr[0]".to_string(),
-            ReduceOp::Mean => format!("(seed_ptr[0] / ((float){n_total}ULL))"),
+            ReduceOp::Sum => seed_f32,
+            ReduceOp::Mean => format!("({seed_f32} / ((float){n_total}ULL))"),
             ReduceOp::Max | ReduceOp::Min | ReduceOp::LogSumExp => {
                 unreachable!("nonlinear loss reductions are excluded by analyze_step_fusion")
             }
@@ -3241,6 +5210,41 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 let sig = emit_kernel_sig_args(region, false);
                 let _ = writeln!(out, "extern \"C\" __global__ void fa_fused_main({sig}) {{");
                 let _ = writeln!(out, "    const float d_root = {d_root_expr};");
+                if tail_vec_w > 1 {
+                    let n_vecs = n_total / tail_vec_w;
+                    let aligned_expr = emit_aligned16_expr(region, true);
+                    let _ = writeln!(out, "    if ({aligned_expr}) {{");
+                    if n_total <= u32::MAX as usize {
+                        let _ = writeln!(
+                            out,
+                            "        for (unsigned int v = blockIdx.x * blockDim.x + threadIdx.x; v < {n_vecs}u; v += blockDim.x * gridDim.x) {{"
+                        );
+                        let _ = writeln!(
+                            out,
+                            "            const unsigned int base_idx = v * {tail_vec_w}u;"
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "        for (u64 v = (u64)blockIdx.x * blockDim.x + threadIdx.x; v < {n_vecs}ULL; v += (u64)blockDim.x * gridDim.x) {{"
+                        );
+                        let _ =
+                            writeln!(out, "            const u64 base_idx = v * {tail_vec_w}ULL;");
+                    }
+                    emit_vec_point_ssa(
+                        &mut out,
+                        region,
+                        "            ",
+                        "d_root",
+                        false,
+                        true,
+                        tail_vec_w,
+                        Some("base_idx"),
+                    );
+                    let _ = writeln!(out, "        }}");
+                    let _ = writeln!(out, "        return;");
+                    let _ = writeln!(out, "    }}");
+                }
                 let _ = writeln!(
                     out,
                     "    for (i64 idx = (i64)blockIdx.x * blockDim.x + threadIdx.x; idx < {n_total}LL; idx += (i64)blockDim.x * gridDim.x) {{"
@@ -3258,11 +5262,12 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 let n_warps = block / 32;
                 let _ = writeln!(out, "extern \"C\" __global__ void fa_fused_main({sig}) {{");
                 let _ = writeln!(out, "    const float d_root = {d_root_expr};");
-                if total_small > 0 {
-                    let _ = writeln!(out, "    __shared__ float smem[{n_warps} * {total_small}];");
-                    for &(eid, plen) in &small_exts {
-                        let _ = writeln!(out, "    float sacc_{eid}[{plen}] = {{0.0f}};");
-                    }
+                if total_small_floats > 0 {
+                    let _ = writeln!(
+                        out,
+                        "    __shared__ float smem[{n_warps} * {total_small_floats}];"
+                    );
+                    emit_small_acc_decls(&mut out, region, &small_exts);
                 }
                 let _ = writeln!(out, "    const int tid = threadIdx.x;");
                 let _ = writeln!(out, "    const int warp = tid >> 5;");
@@ -3271,8 +5276,12 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                     let _ = writeln!(out, "    const i64 g = (i64)warp;");
                     let _ = writeln!(out, "    if (g < {g_len}LL) {{");
                     for &eid in &group_exts {
-                        let _ = writeln!(out, "        float gp_{eid} = ext_{eid}[g];");
-                        let _ = writeln!(out, "        float gacc_{eid} = 0.0f;");
+                        let dt = region.exts[eid].dtype;
+                        let rty = c_reg_type(dt);
+                        let gp_val = c_load_expr(dt, &format!("ext_{eid}[g]"));
+                        let zero = c_zero_val(dt);
+                        let _ = writeln!(out, "        {rty} gp_{eid} = {gp_val};");
+                        let _ = writeln!(out, "        {rty} gacc_{eid} = {zero};");
                     }
                     let _ = writeln!(
                         out,
@@ -3282,16 +5291,25 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                     emit_point_ssa(&mut out, region, "            ", "d_root", true);
                     let _ = writeln!(out, "        }}");
                     for &eid in &group_exts {
-                        let _ = writeln!(out, "        gacc_{eid} = fa_warp_sum(gacc_{eid});");
+                        if region.exts[eid].dtype == DType::Complex64 {
+                            let _ =
+                                writeln!(out, "        gacc_{eid} = fa_warp_sum_c(gacc_{eid});");
+                        } else {
+                            let _ = writeln!(out, "        gacc_{eid} = fa_warp_sum(gacc_{eid});");
+                        }
                     }
                     let _ = writeln!(out, "        if (lane == 0) {{");
                     for &eid in &group_exts {
-                        let _ = writeln!(out, "            grad_{eid}[g] = gacc_{eid};");
+                        let ext_dt = region.exts[eid].dtype;
+                        let grad_val = c_store_expr(ext_dt, &format!("gacc_{eid}"));
+                        let _ = writeln!(out, "            grad_{eid}[g] = {grad_val};");
                         if region.exts[eid].update_sgd {
-                            let _ = writeln!(
-                                out,
-                                "            ext_{eid}[g] = __fsub_rn(gp_{eid}, __fmul_rn(rate, gacc_{eid}));"
+                            let next_p = c_sgd_next_expr(
+                                ext_dt,
+                                &format!("gp_{eid}"),
+                                &format!("gacc_{eid}"),
                             );
+                            let _ = writeln!(out, "            ext_{eid}[g] = {next_p};");
                         }
                     }
                     let _ = writeln!(out, "        }}");
@@ -3302,59 +5320,211 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                         "    for (i64 g = tid; g < {g_len}LL; g += {block}LL) {{"
                     );
                     for &eid in &group_exts {
-                        let _ = writeln!(out, "        float gp_{eid} = ext_{eid}[g];");
-                        let _ = writeln!(out, "        float gacc_{eid} = 0.0f;");
+                        let dt = region.exts[eid].dtype;
+                        let rty = c_reg_type(dt);
+                        let gp_val = c_load_expr(dt, &format!("ext_{eid}[g]"));
+                        let zero = c_zero_val(dt);
+                        let _ = writeln!(out, "        {rty} gp_{eid} = {gp_val};");
+                        let _ = writeln!(out, "        {rty} gacc_{eid} = {zero};");
                     }
                     let _ = writeln!(out, "        for (i64 m = 0; m < {m_len}LL; ++m) {{");
                     emit_decode_coords(&mut out, region, "            ", "g", "m");
                     emit_point_ssa(&mut out, region, "            ", "d_root", true);
                     let _ = writeln!(out, "        }}");
                     for &eid in &group_exts {
-                        let _ = writeln!(out, "        grad_{eid}[g] = gacc_{eid};");
+                        let ext_dt = region.exts[eid].dtype;
+                        let grad_val = c_store_expr(ext_dt, &format!("gacc_{eid}"));
+                        let _ = writeln!(out, "        grad_{eid}[g] = {grad_val};");
                         if region.exts[eid].update_sgd {
-                            let _ = writeln!(
-                                out,
-                                "        ext_{eid}[g] = __fsub_rn(gp_{eid}, __fmul_rn(rate, gacc_{eid}));"
+                            let next_p = c_sgd_next_expr(
+                                ext_dt,
+                                &format!("gp_{eid}"),
+                                &format!("gacc_{eid}"),
                             );
+                            let _ = writeln!(out, "        ext_{eid}[g] = {next_p};");
                         }
                     }
                     let _ = writeln!(out, "    }}");
                 }
-                if total_small > 0 {
+                if total_small_floats > 0 {
                     let mut off = 0usize;
                     for &(eid, plen) in &small_exts {
+                        let dt = region.exts[eid].dtype;
                         for j in 0..plen {
-                            let _ = writeln!(
-                                out,
-                                "    {{ float wv = fa_warp_sum(sacc_{eid}[{j}]); if (lane == 0) smem[warp * {total_small} + {off}] = wv; }}"
+                            emit_warp_store_smem(
+                                &mut out,
+                                "    ",
+                                dt,
+                                &format!("sacc_{eid}[{j}]"),
+                                total_small_floats,
+                                &mut off,
                             );
-                            off += 1;
                         }
                     }
                     let _ = writeln!(out, "    __syncthreads();");
                     let _ = writeln!(out, "    if (tid == 0) {{");
                     let mut off = 0usize;
                     for &(eid, plen) in &small_exts {
+                        let ext_dt = region.exts[eid].dtype;
                         for j in 0..plen {
-                            let _ = writeln!(out, "        {{ float sum = 0.0f;");
-                            let _ = writeln!(
-                                out,
-                                "          for (int w = 0; w < {n_warps}; ++w) sum += smem[w * {total_small} + {off}];"
+                            let j_str = j.to_string();
+                            emit_smem_reduce_and_store(
+                                &mut out,
+                                "        ",
+                                eid,
+                                &j_str,
+                                ext_dt,
+                                region.exts[eid].update_sgd,
+                                n_warps,
+                                total_small_floats,
+                                &mut off,
+                                None,
                             );
-                            let _ = writeln!(out, "          grad_{eid}[{j}] = sum;");
-                            if region.exts[eid].update_sgd {
-                                let _ = writeln!(
-                                    out,
-                                    "          ext_{eid}[{j}] = __fsub_rn(ext_{eid}[{j}], __fmul_rn(rate, sum));"
-                                );
-                            }
-                            let _ = writeln!(out, "        }}");
-                            off += 1;
                         }
                     }
                     let _ = writeln!(out, "    }}");
                 }
                 let _ = writeln!(out, "}}");
+            }
+            LaunchTopology::BlockPerGroup {
+                grid,
+                block: _,
+                has_finalize,
+                scratch_floats,
+            } => {
+                scratch_bytes = scratch_floats * size_of::<f32>();
+                let sig = emit_kernel_sig_args(region, has_finalize);
+                let smem_stride = total_group_floats + total_small_floats;
+                let _ = writeln!(out, "extern \"C\" __global__ void fa_fused_main({sig}) {{");
+                let _ = writeln!(out, "    const float d_root = {d_root_expr};");
+                let _ = writeln!(out, "    __shared__ float smem[8 * {smem_stride}];");
+                if has_finalize {
+                    emit_small_acc_decls(&mut out, region, &small_exts);
+                }
+                let _ = writeln!(out, "    const int tid = threadIdx.x;");
+                let _ = writeln!(out, "    const int warp = tid >> 5;");
+                let _ = writeln!(out, "    const int lane = tid & 31;");
+                let _ = writeln!(out, "    const i64 g = (i64)blockIdx.x;");
+                for &eid in &group_exts {
+                    let dt = region.exts[eid].dtype;
+                    let rty = c_reg_type(dt);
+                    let gp_val = c_load_expr(dt, &format!("ext_{eid}[g]"));
+                    let zero = c_zero_val(dt);
+                    let _ = writeln!(out, "    {rty} gp_{eid} = {gp_val};");
+                    let _ = writeln!(out, "    {rty} gacc_{eid} = {zero};");
+                }
+                if group_vec_w > 1 {
+                    let m_vecs = m_len / group_vec_w;
+                    let aligned_expr = emit_aligned16_expr(region, false);
+                    let _ = writeln!(out, "    if ({aligned_expr}) {{");
+                    if m_len <= u32::MAX as usize {
+                        let _ = writeln!(
+                            out,
+                            "        for (unsigned int mv = (unsigned int)tid; mv < {m_vecs}u; mv += 256u) {{"
+                        );
+                        let _ = writeln!(
+                            out,
+                            "            const unsigned int m = mv * {group_vec_w}u;"
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "        for (u64 mv = (u64)tid; mv < {m_vecs}ULL; mv += 256ULL) {{"
+                        );
+                        let _ = writeln!(out, "            const u64 m = mv * {group_vec_w}ULL;");
+                    }
+                    emit_decode_coords(&mut out, region, "            ", "g", "m");
+                    emit_vec_point_ssa(
+                        &mut out,
+                        region,
+                        "            ",
+                        "d_root",
+                        true,
+                        false,
+                        group_vec_w,
+                        None,
+                    );
+                    let _ = writeln!(out, "        }}");
+                    let _ = writeln!(out, "    }} else {{");
+                    let _ = writeln!(
+                        out,
+                        "        for (i64 m = tid; m < {m_len}LL; m += 256LL) {{"
+                    );
+                    emit_decode_coords(&mut out, region, "            ", "g", "m");
+                    emit_point_ssa(&mut out, region, "            ", "d_root", true);
+                    let _ = writeln!(out, "        }}");
+                    let _ = writeln!(out, "    }}");
+                } else {
+                    let _ = writeln!(out, "    for (i64 m = tid; m < {m_len}LL; m += 256LL) {{");
+                    emit_decode_coords(&mut out, region, "        ", "g", "m");
+                    emit_point_ssa(&mut out, region, "        ", "d_root", true);
+                    let _ = writeln!(out, "    }}");
+                }
+                let mut off = 0usize;
+                for &eid in &group_exts {
+                    emit_warp_store_smem(
+                        &mut out,
+                        "    ",
+                        region.exts[eid].dtype,
+                        &format!("gacc_{eid}"),
+                        smem_stride,
+                        &mut off,
+                    );
+                }
+                for &(eid, plen) in &small_exts {
+                    let dt = region.exts[eid].dtype;
+                    for j in 0..plen {
+                        emit_warp_store_smem(
+                            &mut out,
+                            "    ",
+                            dt,
+                            &format!("sacc_{eid}[{j}]"),
+                            smem_stride,
+                            &mut off,
+                        );
+                    }
+                }
+                let _ = writeln!(out, "    __syncthreads();");
+                let _ = writeln!(out, "    if (tid == 0) {{");
+                let mut off = 0usize;
+                for &eid in &group_exts {
+                    let gp_name = format!("gp_{eid}");
+                    emit_smem_reduce_and_store(
+                        &mut out,
+                        "        ",
+                        eid,
+                        "g",
+                        region.exts[eid].dtype,
+                        region.exts[eid].update_sgd,
+                        8,
+                        smem_stride,
+                        &mut off,
+                        Some(&gp_name),
+                    );
+                }
+                if has_finalize {
+                    for sidx in 0..total_small_floats {
+                        let smem_col = total_group_floats + sidx;
+                        let _ = writeln!(
+                            out,
+                            "        {{ float sum = 0.0f; for (int w = 0; w < 8; ++w) sum += smem[w * {smem_stride} + {smem_col}]; scratch[(i64)blockIdx.x * {total_small_floats}LL + {sidx}LL] = sum; }}"
+                        );
+                    }
+                }
+                let _ = writeln!(out, "    }}");
+                let _ = writeln!(out, "}}");
+
+                if has_finalize {
+                    fin_name = "fa_fused_finalize";
+                    emit_small_finalize_kernel(
+                        &mut out,
+                        region,
+                        &sig,
+                        &small_exts,
+                        total_small_floats,
+                        grid,
+                    );
+                }
             }
             LaunchTopology::WarpPerGroup {
                 grid,
@@ -3367,10 +5537,8 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 let _ = writeln!(out, "extern \"C\" __global__ void fa_fused_main({sig}) {{");
                 let _ = writeln!(out, "    const float d_root = {d_root_expr};");
                 if has_finalize {
-                    let _ = writeln!(out, "    __shared__ float smem[8 * {total_small}];");
-                    for &(eid, plen) in &small_exts {
-                        let _ = writeln!(out, "    float sacc_{eid}[{plen}] = {{0.0f}};");
-                    }
+                    let _ = writeln!(out, "    __shared__ float smem[8 * {total_small_floats}];");
+                    emit_small_acc_decls(&mut out, region, &small_exts);
                 }
                 let _ = writeln!(out, "    const int tid = threadIdx.x;");
                 let _ = writeln!(out, "    const int warp = tid >> 5;");
@@ -3378,27 +5546,80 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 let _ = writeln!(out, "    const i64 g = (i64)blockIdx.x * 8LL + warp;");
                 let _ = writeln!(out, "    if (g < {g_len}LL) {{");
                 for &eid in &group_exts {
-                    let _ = writeln!(out, "        float gp_{eid} = ext_{eid}[g];");
-                    let _ = writeln!(out, "        float gacc_{eid} = 0.0f;");
+                    let dt = region.exts[eid].dtype;
+                    let rty = c_reg_type(dt);
+                    let gp_val = c_load_expr(dt, &format!("ext_{eid}[g]"));
+                    let zero = c_zero_val(dt);
+                    let _ = writeln!(out, "        {rty} gp_{eid} = {gp_val};");
+                    let _ = writeln!(out, "        {rty} gacc_{eid} = {zero};");
                 }
-                let _ = writeln!(
-                    out,
-                    "        for (i64 m = lane; m < {m_len}LL; m += 32LL) {{"
-                );
-                emit_decode_coords(&mut out, region, "            ", "g", "m");
-                emit_point_ssa(&mut out, region, "            ", "d_root", true);
-                let _ = writeln!(out, "        }}");
+                if group_vec_w > 1 {
+                    let m_vecs = m_len / group_vec_w;
+                    let aligned_expr = emit_aligned16_expr(region, false);
+                    let _ = writeln!(out, "        if ({aligned_expr}) {{");
+                    if m_len <= u32::MAX as usize {
+                        let _ = writeln!(
+                            out,
+                            "            for (unsigned int mv = (unsigned int)lane; mv < {m_vecs}u; mv += 32u) {{"
+                        );
+                        let _ = writeln!(
+                            out,
+                            "                const unsigned int m = mv * {group_vec_w}u;"
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "            for (u64 mv = (u64)lane; mv < {m_vecs}ULL; mv += 32ULL) {{"
+                        );
+                        let _ =
+                            writeln!(out, "                const u64 m = mv * {group_vec_w}ULL;");
+                    }
+                    emit_decode_coords(&mut out, region, "                ", "g", "m");
+                    emit_vec_point_ssa(
+                        &mut out,
+                        region,
+                        "                ",
+                        "d_root",
+                        true,
+                        false,
+                        group_vec_w,
+                        None,
+                    );
+                    let _ = writeln!(out, "            }}");
+                    let _ = writeln!(out, "        }} else {{");
+                    let _ = writeln!(
+                        out,
+                        "            for (i64 m = lane; m < {m_len}LL; m += 32LL) {{"
+                    );
+                    emit_decode_coords(&mut out, region, "                ", "g", "m");
+                    emit_point_ssa(&mut out, region, "                ", "d_root", true);
+                    let _ = writeln!(out, "            }}");
+                    let _ = writeln!(out, "        }}");
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "        for (i64 m = lane; m < {m_len}LL; m += 32LL) {{"
+                    );
+                    emit_decode_coords(&mut out, region, "            ", "g", "m");
+                    emit_point_ssa(&mut out, region, "            ", "d_root", true);
+                    let _ = writeln!(out, "        }}");
+                }
                 for &eid in &group_exts {
-                    let _ = writeln!(out, "        gacc_{eid} = fa_warp_sum(gacc_{eid});");
+                    if region.exts[eid].dtype == DType::Complex64 {
+                        let _ = writeln!(out, "        gacc_{eid} = fa_warp_sum_c(gacc_{eid});");
+                    } else {
+                        let _ = writeln!(out, "        gacc_{eid} = fa_warp_sum(gacc_{eid});");
+                    }
                 }
                 let _ = writeln!(out, "        if (lane == 0) {{");
                 for &eid in &group_exts {
-                    let _ = writeln!(out, "            grad_{eid}[g] = gacc_{eid};");
+                    let ext_dt = region.exts[eid].dtype;
+                    let grad_val = c_store_expr(ext_dt, &format!("gacc_{eid}"));
+                    let _ = writeln!(out, "            grad_{eid}[g] = {grad_val};");
                     if region.exts[eid].update_sgd {
-                        let _ = writeln!(
-                            out,
-                            "            ext_{eid}[g] = __fsub_rn(gp_{eid}, __fmul_rn(rate, gacc_{eid}));"
-                        );
+                        let next_p =
+                            c_sgd_next_expr(ext_dt, &format!("gp_{eid}"), &format!("gacc_{eid}"));
+                        let _ = writeln!(out, "            ext_{eid}[g] = {next_p};");
                     }
                 }
                 let _ = writeln!(out, "        }}");
@@ -3406,20 +5627,24 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 if has_finalize {
                     let mut off = 0usize;
                     for &(eid, plen) in &small_exts {
+                        let dt = region.exts[eid].dtype;
                         for j in 0..plen {
-                            let _ = writeln!(
-                                out,
-                                "    {{ float wv = fa_warp_sum(sacc_{eid}[{j}]); if (lane == 0) smem[warp * {total_small} + {off}] = wv; }}"
+                            emit_warp_store_smem(
+                                &mut out,
+                                "    ",
+                                dt,
+                                &format!("sacc_{eid}[{j}]"),
+                                total_small_floats,
+                                &mut off,
                             );
-                            off += 1;
                         }
                     }
                     let _ = writeln!(out, "    __syncthreads();");
                     let _ = writeln!(out, "    if (tid == 0) {{");
-                    for idx in 0..total_small {
+                    for idx in 0..total_small_floats {
                         let _ = writeln!(
                             out,
-                            "        {{ float sum = 0.0f; for (int w = 0; w < 8; ++w) sum += smem[w * {total_small} + {idx}]; scratch[(i64)blockIdx.x * {total_small}LL + {idx}LL] = sum; }}"
+                            "        {{ float sum = 0.0f; for (int w = 0; w < 8; ++w) sum += smem[w * {total_small_floats} + {idx}]; scratch[(i64)blockIdx.x * {total_small_floats}LL + {idx}LL] = sum; }}"
                         );
                     }
                     let _ = writeln!(out, "    }}");
@@ -3428,45 +5653,14 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
 
                 if has_finalize {
                     fin_name = "fa_fused_finalize";
-                    let _ = writeln!(
-                        out,
-                        "extern \"C\" __global__ void fa_fused_finalize({sig}) {{"
+                    emit_small_finalize_kernel(
+                        &mut out,
+                        region,
+                        &sig,
+                        &small_exts,
+                        total_small_floats,
+                        grid,
                     );
-                    let _ = writeln!(out, "    __shared__ float smem[8 * {total_small}];");
-                    let _ = writeln!(out, "    const int tid = threadIdx.x;");
-                    let _ = writeln!(out, "    const int warp = tid >> 5;");
-                    let _ = writeln!(out, "    const int lane = tid & 31;");
-                    for idx in 0..total_small {
-                        let _ = writeln!(
-                            out,
-                            "    float acc_{idx} = 0.0f; for (int b = tid; b < {grid}; b += 256) acc_{idx} += scratch[(i64)b * {total_small}LL + {idx}LL];"
-                        );
-                        let _ = writeln!(
-                            out,
-                            "    acc_{idx} = fa_warp_sum(acc_{idx}); if (lane == 0) smem[warp * {total_small} + {idx}] = acc_{idx};"
-                        );
-                    }
-                    let _ = writeln!(out, "    __syncthreads();");
-                    let _ = writeln!(out, "    if (tid == 0) {{");
-                    let mut off = 0usize;
-                    for &(eid, plen) in &small_exts {
-                        for j in 0..plen {
-                            let _ = writeln!(
-                                out,
-                                "        {{ float sum = 0.0f; for (int w = 0; w < 8; ++w) sum += smem[w * {total_small} + {off}]; grad_{eid}[{j}] = sum;"
-                            );
-                            if region.exts[eid].update_sgd {
-                                let _ = writeln!(
-                                    out,
-                                    "          ext_{eid}[{j}] = __fsub_rn(ext_{eid}[{j}], __fmul_rn(rate, sum));"
-                                );
-                            }
-                            let _ = writeln!(out, "        }}");
-                            off += 1;
-                        }
-                    }
-                    let _ = writeln!(out, "    }}");
-                    let _ = writeln!(out, "}}");
                 }
             }
             LaunchTopology::SplitBlocksPerGroup {
@@ -3478,7 +5672,7 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 fin_name = "fa_fused_finalize";
                 scratch_bytes = scratch_floats * size_of::<f32>();
                 let sig = emit_kernel_sig_args(region, true);
-                let per_block = group_exts.len() + total_small;
+                let per_block = total_group_floats + total_small_floats;
                 let chunk = m_len.div_ceil(split as usize);
 
                 let _ = writeln!(out, "extern \"C\" __global__ void fa_fused_main({sig}) {{");
@@ -3495,12 +5689,14 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                     "    const i64 m_end = (m_start + {chunk}LL < {m_len}LL) ? (m_start + {chunk}LL) : {m_len}LL;"
                 );
                 for &eid in &group_exts {
-                    let _ = writeln!(out, "    float gp_{eid} = ext_{eid}[g];");
-                    let _ = writeln!(out, "    float gacc_{eid} = 0.0f;");
+                    let dt = region.exts[eid].dtype;
+                    let rty = c_reg_type(dt);
+                    let gp_val = c_load_expr(dt, &format!("ext_{eid}[g]"));
+                    let zero = c_zero_val(dt);
+                    let _ = writeln!(out, "    {rty} gp_{eid} = {gp_val};");
+                    let _ = writeln!(out, "    {rty} gacc_{eid} = {zero};");
                 }
-                for &(eid, plen) in &small_exts {
-                    let _ = writeln!(out, "    float sacc_{eid}[{plen}] = {{0.0f}};");
-                }
+                emit_small_acc_decls(&mut out, region, &small_exts);
                 let _ = writeln!(
                     out,
                     "    for (i64 m = m_start + tid; m < m_end; m += 256LL) {{"
@@ -3510,19 +5706,26 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 let _ = writeln!(out, "    }}");
                 let mut off = 0usize;
                 for &eid in &group_exts {
-                    let _ = writeln!(
-                        out,
-                        "    {{ float wv = fa_warp_sum(gacc_{eid}); if (lane == 0) smem[warp * {per_block} + {off}] = wv; }}"
+                    emit_warp_store_smem(
+                        &mut out,
+                        "    ",
+                        region.exts[eid].dtype,
+                        &format!("gacc_{eid}"),
+                        per_block,
+                        &mut off,
                     );
-                    off += 1;
                 }
                 for &(eid, plen) in &small_exts {
+                    let dt = region.exts[eid].dtype;
                     for j in 0..plen {
-                        let _ = writeln!(
-                            out,
-                            "    {{ float wv = fa_warp_sum(sacc_{eid}[{j}]); if (lane == 0) smem[warp * {per_block} + {off}] = wv; }}"
+                        emit_warp_store_smem(
+                            &mut out,
+                            "    ",
+                            dt,
+                            &format!("sacc_{eid}[{j}]"),
+                            per_block,
+                            &mut off,
                         );
-                        off += 1;
                     }
                 }
                 let _ = writeln!(out, "    __syncthreads();");
@@ -3545,41 +5748,90 @@ __device__ __forceinline__ float fa_warp_sum(float v) {
                 if !group_exts.is_empty() {
                     let _ = writeln!(out, "    if (tid < {g_len}) {{");
                     let _ = writeln!(out, "        const i64 g = (i64)tid;");
-                    for (slot_idx, &eid) in group_exts.iter().enumerate() {
-                        let _ = writeln!(out, "        float sum_{eid} = 0.0f;");
-                        let _ = writeln!(
-                            out,
-                            "        for (i64 s = 0; s < {split}LL; ++s) sum_{eid} += scratch[(g * {split}LL + s) * {per_block}LL + {slot_idx}LL];"
-                        );
-                        let _ = writeln!(out, "        grad_{eid}[g] = sum_{eid};");
-                        if region.exts[eid].update_sgd {
+                    let mut slot_off = 0usize;
+                    for &eid in &group_exts {
+                        let ext_dt = region.exts[eid].dtype;
+                        if ext_dt == DType::Complex64 {
+                            let s0 = slot_off;
+                            let s1 = slot_off + 1;
+                            let _ =
+                                writeln!(out, "        float sx_{eid} = 0.0f, sy_{eid} = 0.0f;");
                             let _ = writeln!(
                                 out,
-                                "        ext_{eid}[g] = __fsub_rn(ext_{eid}[g], __fmul_rn(rate, sum_{eid}));"
+                                "        for (i64 s = 0; s < {split}LL; ++s) {{ sx_{eid} += scratch[(g * {split}LL + s) * {per_block}LL + {s0}LL]; sy_{eid} += scratch[(g * {split}LL + s) * {per_block}LL + {s1}LL]; }}"
                             );
+                            let _ = writeln!(
+                                out,
+                                "        float2 sum_{eid} = make_float2(sx_{eid}, sy_{eid});"
+                            );
+                            let _ = writeln!(out, "        grad_{eid}[g] = sum_{eid};");
+                            if region.exts[eid].update_sgd {
+                                let next_p = c_sgd_next_expr(
+                                    ext_dt,
+                                    &format!("ext_{eid}[g]"),
+                                    &format!("sum_{eid}"),
+                                );
+                                let _ = writeln!(out, "        ext_{eid}[g] = {next_p};");
+                            }
+                            slot_off += 2;
+                        } else {
+                            let s0 = slot_off;
+                            let _ = writeln!(out, "        float sum_{eid} = 0.0f;");
+                            let _ = writeln!(
+                                out,
+                                "        for (i64 s = 0; s < {split}LL; ++s) sum_{eid} += scratch[(g * {split}LL + s) * {per_block}LL + {s0}LL];"
+                            );
+                            let grad_val = c_store_expr(ext_dt, &format!("sum_{eid}"));
+                            let _ = writeln!(out, "        grad_{eid}[g] = {grad_val};");
+                            if region.exts[eid].update_sgd {
+                                let cur_p = c_load_expr(ext_dt, &format!("ext_{eid}[g]"));
+                                let next_p = c_sgd_next_expr(ext_dt, &cur_p, &format!("sum_{eid}"));
+                                let _ = writeln!(out, "        ext_{eid}[g] = {next_p};");
+                            }
+                            slot_off += 1;
                         }
                     }
                     let _ = writeln!(out, "    }}");
                 }
-                if total_small > 0 {
+                if total_small_floats > 0 {
                     let _ = writeln!(out, "    if (tid == 0) {{");
-                    let mut off = group_exts.len();
+                    let mut off = total_group_floats;
                     for &(eid, plen) in &small_exts {
+                        let ext_dt = region.exts[eid].dtype;
                         for j in 0..plen {
-                            let _ = writeln!(out, "        {{ float sum = 0.0f;");
-                            let _ = writeln!(
-                                out,
-                                "          for (i64 b = 0; b < {grid}LL; ++b) sum += scratch[b * {per_block}LL + {off}LL];"
-                            );
-                            let _ = writeln!(out, "          grad_{eid}[{j}] = sum;");
-                            if region.exts[eid].update_sgd {
+                            if ext_dt == DType::Complex64 {
+                                let o0 = off;
+                                let o1 = off + 1;
                                 let _ = writeln!(
                                     out,
-                                    "          ext_{eid}[{j}] = __fsub_rn(ext_{eid}[{j}], __fmul_rn(rate, sum));"
+                                    "        {{ float sx = 0.0f, sy = 0.0f; for (i64 b = 0; b < {grid}LL; ++b) {{ sx += scratch[b * {per_block}LL + {o0}LL]; sy += scratch[b * {per_block}LL + {o1}LL]; }}"
                                 );
+                                let _ =
+                                    writeln!(out, "          float2 sum = make_float2(sx, sy);");
+                                let _ = writeln!(out, "          grad_{eid}[{j}] = sum;");
+                                if region.exts[eid].update_sgd {
+                                    let next_p =
+                                        c_sgd_next_expr(ext_dt, &format!("ext_{eid}[{j}]"), "sum");
+                                    let _ = writeln!(out, "          ext_{eid}[{j}] = {next_p};");
+                                }
+                                let _ = writeln!(out, "        }}");
+                                off += 2;
+                            } else {
+                                let o0 = off;
+                                let _ = writeln!(
+                                    out,
+                                    "        {{ float sum = 0.0f; for (i64 b = 0; b < {grid}LL; ++b) sum += scratch[b * {per_block}LL + {o0}LL];"
+                                );
+                                let grad_val = c_store_expr(ext_dt, "sum");
+                                let _ = writeln!(out, "          grad_{eid}[{j}] = {grad_val};");
+                                if region.exts[eid].update_sgd {
+                                    let cur_p = c_load_expr(ext_dt, &format!("ext_{eid}[{j}]"));
+                                    let next_p = c_sgd_next_expr(ext_dt, &cur_p, "sum");
+                                    let _ = writeln!(out, "          ext_{eid}[{j}] = {next_p};");
+                                }
+                                let _ = writeln!(out, "        }}");
+                                off += 1;
                             }
-                            let _ = writeln!(out, "        }}");
-                            off += 1;
                         }
                     }
                     let _ = writeln!(out, "    }}");

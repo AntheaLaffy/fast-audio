@@ -1,6 +1,6 @@
 ---
 mode: maintenance
-generated_at: 2026-11-23
+generated_at: 2026-12-01
 ---
 
 ## Summary
@@ -14,14 +14,16 @@ Execution contracts, reproducible measurement rules, current evidence and long-t
 | Extend the tensor/operator API | Contracts | `architecture.md` | `../src/`, public consumers and tests |
 | Design or assess a performance experiment | Measurement | `benchmarking.md` | Workload suite, raw report and `colab-hardware-evaluation.md` for hosted cloud constraints |
 | Evaluate Google Colab as an experiment host | Environment / Measurement | `colab-hardware-evaluation.md` | `benchmarking.md`, `roadmap.md`, `../build.rs` and `../tools/CODEMAP.md` |
-| Continue implementation priorities | Direction | `roadmap.md`, `plan-phases-a-d.md`, `progress.analysis.md` | `competitive-analysis-v1.md`, indexed progress ranges, `../target.md` and current source/runtime state |
-| Assess PyTorch positioning or vendor vs custom boundaries | Strategy / Positioning | `competitive-analysis-v1.md` | `plan-phases-a-d.md`, `roadmap.md`, `operator-coverage.md`, `progress.md` |
+| Continue implementation priorities | Direction | `roadmap.md`, `plan-phases-a-d.md`, `progress.analysis.md` | `competitive-analysis-v1.md`, `modelos-reference-study-v1.md`, indexed progress ranges, `../target.md` and current source/runtime state |
+| Assess PyTorch positioning or vendor vs custom boundaries | Strategy / Positioning | `competitive-analysis-v1.md` | `plan-phases-a-d.md`, `modelos-reference-study-v1.md`, `roadmap.md`, `operator-coverage.md`, `progress.md` |
+| Borrow systems/GPU/arena/testing patterns from ModelOS | Reference Architecture | `modelos-reference-study-v1.md` | `plan-phases-a-d.md`, `colab-hardware-evaluation.md`, `benchmarking.md` and local excluded `../references/modelos` |
 
 ## Files
 
 | File | Domain | Function |
 | --- | --- | --- |
 | `competitive-analysis-v1.md` | Strategy / Positioning | PyTorch `2.14+` competitive analysis covering GPU/CPU training and inference modes, audio workload physical bottlenecks, structural PyTorch audio weaknesses, core `fast-audio` systems/kernel levers, PyTorch-only benchmark anchor matrix, and explicitly deferred non-PyTorch comparisons |
+| `modelos-reference-study-v1.md` | Reference Architecture | Technical transfer blueprint from local `references/modelos` (`64492a93e`) mapping transferable execution, double-buffered `BindingSlots`, lock-free SPSC CPU pools, bucketed `cudaGraphExec_t` + Step Control Block, `RangeAllocator`/linear donation, owner-driven invalidation, host-mock testing, batched `C1`/`C2`/`C3` GPU cadence, and lean receipt ledgers onto `fast-audio` tickets `A4–D5`, with explicit Ring-0 non-transferable boundaries |
 | `plan-phases-a-d.md` | Execution plan | Active PyTorch-first 25-ticket Work Breakdown Structure (`A0–A6`, `B1–B7`, `C1–C6`, `D1–D5`), dependency DAG, unified `TrainingTape` + `FrozenInferencePlan` architecture, mandatory per-step PyTorch measurement protocol, and deferred post-PyTorch scope |
 | `training-characterization-v1.md` | Training measurement | Predeclared twelve-case complete forward/backward/SGD baseline, matched eager/compiled/captured Torch modes, reset and post-update snapshot semantics, independent controls, fixed windows and no promotion |
 | `training-characterization-results-v1.md` | Training evidence | Complete twelve-case CPU/GPU baseline, per-case compiled/captured losses, CPU samples and GPU event audits, preserved exporter/mutation failures, exact archive recovery and bounded next hypotheses |
@@ -35,6 +37,7 @@ Execution contracts, reproducible measurement rules, current evidence and long-t
 | `api-stability.md` | Public releases | Cargo compatibility lines, numerical and checkpoint contracts, deprecation and release review |
 | `releasing.md` | Release engineering | Manual version promotion, CI responsibilities and registry checks |
 | `benchmarking.md` | Measurement | PyTorch-only training and inference comparison rules, workloads, correctness gates, timing/fairness limits, reproduction and promotion protocol |
+| `benchmark-receipt-v1.md` | Measurement / Website | Canonical publication receipt contract, latest selection, metric filtering and producer rollout |
 | `colab-hardware-evaluation.md` | Environment / Measurement | Live-verified Colab GPU/CPU evaluation, strict CPU/GPU instance-separation rule, `colab` CLI and Google Drive `/content/drive/MyDrive/fast-audio-colab` I/O cache workflow, and compatibility audit |
 | `roadmap.md` | Direction | Foundation-only first-year admission and dependency gates, training/inference closure, operator-to-suite performance qualification, separate readiness statuses and deferred audio applications |
 | `progress.md` | Evidence | Verified work, measured results, remaining gaps and next action |
@@ -53,6 +56,7 @@ Execution contracts, reproducible measurement rules, current evidence and long-t
 | `pointwise-v1.md` | Tensor algebra contracts | Strided unary/binary preparation, explicit broadcasting, FP32 math rules, traversal/resource contracts, verified independent forward checks and GPU instrumentation evidence |
 | `pointwise-backward-v1.md` | Gradient contracts | Verified unary/binary local VJPs, selective payload dependencies, fused ordered broadcast contraction, stable/empty/bit rules, 524-case CPU/CUDA/Miri/tool evidence and preserved predecessor/recovery identities |
 | `autodiff-v1.md` | Training contracts | Verified initial prepared tape API, branded values, view/tied gradients, selective saves, failure/epoch validity, checked plain SGD, procedural audio/Torch controls, frozen functional campaign and separate runtime/performance gaps |
+| `mixed-precision-v1.md` | Mixed-precision contracts | Unified `F32`/`Bf16`/`F16` typed storage/views, `FrozenWeight`/`WeightLayout`, explicit zero-implicit-cast `Cast` semantics, strict-FP32 zero-overhead invariant and `cpu::TypedTape`/`cuda::TypedTape` execution & accounting |
 | `matmul-v1.md` | Dense gradient contracts | Verified rank-two strided forward/local VJPs, vendor transpose/direct and bounded fallback routes, dependency/empty/accumulation rules, FP64/Torch/manual updates, frozen backend/Miri/GPU-tool gates and recoverable sources/exports/executables |
 | `conv-backward-v1.md` | Spatial gradient contracts | Verified rank-three/four strided 1D/2D cross-correlation forward/local VJPs, direct vendor and bounded tiled routes, selective operand saves, tape integration and CPU/MKL/CUDA/Miri/sanitizer/PyTorch evidence |
 | `stft-backward-v1.md` | Spectral gradient contracts | Prepared strided FP32 STFT, reflect-centered STFT and NOLA inverse STFT forward/local VJPs (`input_required == false`), deterministic zero-atomic CUDA kernels, `autograd::Builder` integration, whole-step fusion and CUDA Graph capture |
@@ -61,6 +65,7 @@ Execution contracts, reproducible measurement rules, current evidence and long-t
 | `bmm-v1.md` | Batched GEMM contracts | Arbitrary-rank (`rank >= 2`) right-aligned broadcast batched matrix multiplication (`BmmSpec`, `BatchedMatmulPlan`, `BatchedMatmulBackward`) across `Collapsed2d`, `CublasStridedBatched` and `TiledCuda` routes |
 | `sdpa-v1.md` | Attention contracts | Strict-FP32 O(T)-memory Flash-style Scaled Dot-Product Attention (`SdpaSpec`, `SdpaPlan`, `SdpaBackward`) with MHA/GQA (`H % H_kv == 0`), causal masking, signed-stride 4D views, zero-atomic `dQ`/`dK`/`dV` and selective `dV` dependencies |
 | `structural-v1.md` | Structural contracts | Arbitrary-rank strided `Pad` (`Constant`/`Reflect`/`Replicate`, zero-atomic backward gather, `input_required == false`) and `Cat`/`cat_all` (`input_dependencies == [false, false]`) on CPU and CUDA |
+| `indexing-v1.md` | Indexing contracts | Differentiable `Embedding`, `IndexSelect`, `Gather` and zero-FP-atomic deterministic `ScatterAdd` (`F32`/`Bf16`/`F16`, `I64`/`U32` indices), RVQ+STE `TypedTape` integration and CUDA Graph bounds safety |
 | `optim-v1.md` | Optimizer / Checkpoint contracts | Strict-FP32 decoupled `AdamWConfig`, `cpu::AdamW`, `cuda::AdamW`, deterministic FP64 global L2 gradient clipping, single-CUDA-Graph dynamic-LR `step_scalar_adamw_captured` and FNV-1a checksummed cross-device `Checkpoint` |
 | `reduction-v1.md` | Reduction contracts | Verified arbitrary-stride `Sum`/`Mean`/`Max`/`Min`/`LogSumExp` and local adjoints, fixed-tree/empty/count/NaN/inf/tie rules, O(rank) resources and CPU/CUDA/Miri/tool evidence |
 | `operator-coverage.md` | Capability inventory | Current FP32 forward/backend/layout coverage, explicit derivative gaps, retained graph consumers and verified descriptive pointwise baselines |

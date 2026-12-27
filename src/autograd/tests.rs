@@ -5,8 +5,8 @@ use super::{
     host::Host,
 };
 use crate::{
-    BinaryOp, Error, GradientMode as G, Layout, ReduceOp, Result, Shape, Shared, Tensor, UnaryOp,
-    cpu::Cpu,
+    BinaryOp, DType, Error, GradientMode as G, Layout, ReduceOp, Result, Shape, Shared, Tensor,
+    UnaryOp, cpu::Cpu,
 };
 use std::cell::Cell;
 
@@ -47,11 +47,11 @@ impl Backend for AliasWriter {
     fn check(&self, t: &Tensor) -> Result<()> {
         self.host.check(t)
     }
-    fn zeros(&self, s: &Shape) -> Result<Tensor> {
-        self.host.zeros(s)
+    fn zeros(&self, s: &Shape, dtype: DType) -> Result<Tensor> {
+        self.host.zeros(s, dtype)
     }
-    fn scalar(&self, v: f32) -> Result<Tensor> {
-        self.host.scalar(v)
+    fn scalar(&self, v: f32, dtype: DType) -> Result<Tensor> {
+        self.host.scalar(v, dtype)
     }
     fn clear(&self, t: &mut Tensor) -> Result<()> {
         self.host.clear(t)
@@ -66,8 +66,8 @@ impl Backend for AliasWriter {
     fn forward_plan(
         &self,
         o: &Operation,
-        i: [Option<&Layout>; 3],
-        d: &Layout,
+        i: [Option<(&Layout, DType)>; 3],
+        d: (&Layout, DType),
     ) -> Result<Self::Forward> {
         self.host.forward_plan(o, i, d)
     }
@@ -75,9 +75,9 @@ impl Backend for AliasWriter {
         &self,
         o: &Operation,
         s: usize,
-        i: [Option<&Layout>; 3],
-        u: &Layout,
-        d: &Layout,
+        i: [Option<(&Layout, DType)>; 3],
+        u: (&Layout, DType),
+        d: (&Layout, DType),
     ) -> Result<Self::Backward> {
         self.host.backward_plan(o, s, i, u, d)
     }
@@ -98,9 +98,10 @@ impl Backend for AliasWriter {
         b: &Shape,
         v: &Layout,
         u: &Layout,
+        dtype: DType,
         l: usize,
     ) -> Result<Self::Projection> {
-        self.host.project_plan(b, v, u, l)
+        self.host.project_plan(b, v, u, dtype, l)
     }
     fn forward(
         &self,
@@ -131,7 +132,7 @@ impl Backend for AliasWriter {
     }
     fn project(
         &self,
-        p: &Self::Projection,
+        p: &mut Self::Projection,
         u: Read<'_, Tensor>,
         o: &mut Tensor,
         m: G,

@@ -1,0 +1,663 @@
+{
+  "schema_version": 1,
+  "id": "b2-intel-i5",
+  "run_id": "20261227T084149807944Z",
+  "measured_at": "2026-12-27T08:41:49.807944Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "c6c0758+worktree",
+  "protocol_id": "b2-v1",
+  "stratum": "Intel Core i5-13420H",
+  "boundary": "Indexing operators, tape step and memcpy calibration",
+  "source": "benchmarks/results/2026-12-27-debt-closeout/b2_intel_i5.json",
+  "source_sha256": "59e84a03050194b8161f49114d40b67401d523df02d4a5fdcbc0bf9513d7f494",
+  "context": {
+    "suite": "B2 · Indexing",
+    "device_class": "cpu",
+    "source_retained": false,
+    "torch_version": "2.14.1+cpu",
+    "blocks": 5,
+    "warmup": 8,
+    "iters": 30,
+    "parity_passed": true,
+    "threads": 1,
+    "comparison_label": "PyTorch"
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "ceiling_memcpy_8m",
+      "kind": "calibration",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 815.061,
+          "role": "calibration",
+          "publish": false
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 973.533,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 1105.214,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 20.584,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "copy",
+          "latency": 1456.3570002792403,
+          "unit": "us",
+          "publish": false
+        }
+      ]
+    },
+    {
+      "id": "embed_fwd_v1024_d128_n8192_bf16",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 167.862,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 188.24,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 196.913,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 25.377,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "bf16",
+          "latency": 172.87599985138513,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "bf16",
+          "latency": 205.34899886115454,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "embed_bwd_v1024_d128_n8192_bf16_coll",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 272.837,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 356.713,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 375.879,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 8.887,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 74240.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "bf16",
+          "latency": 1246.6389998735394,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "bf16",
+          "latency": 358.35000016959384,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "embed_fwd_v65536_d512_n8192_bf16",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 922.169,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 1065.357,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 1197.942,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 18.264,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "bf16",
+          "latency": 1931.3600005261833,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "bf16",
+          "latency": 1864.4869996933267,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "embed_bwd_v65536_d512_n8192_bf16",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 9841.092,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 11643.823,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 14141.704,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 7.678,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 591872.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "bf16",
+          "latency": 18370.204999882844,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "bf16",
+          "latency": 73058.37099920609,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "embed_bwd_v16384_d256_n8192_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2992.331,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 3369.262,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 3456.42,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 8.432,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 196608.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 3851.6669992532115,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 3358.055000717286,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "index_select_fwd_64x512x128_k256_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1313.37,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 1674.113,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 1778.468,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 12.774,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 1939.2530011828057,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 2198.7079999234993,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "index_select_bwd_64x512x128_k256_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1756.574,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 2105.299,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 2176.144,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 14.327,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 4331.944001023658,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 3350.085000420222,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "gather_fwd_64x128x512_k32_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1329.345,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 1577.378,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 1625.285,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 3.155,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 1449.4849983748281,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 1822.6800002594246,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "scatter_add_fiber_64x128x64_k16_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 210.513,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 221.497,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 227.77,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 13.698,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 442.3869995662244,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 355.6789997674059,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "scatter_add_coll_1d_n65536_to_1024_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 58.149,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 69.003,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 79.411,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 13.595,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 100.67199946206529,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 100.67100083688274,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "rvq_ste_tape_step_b32_t128_d128_v1024_bf16",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3670.612,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 4007.867,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 4007.867,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 9259032.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "bf16",
+          "latency": 12277.939000341576,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "bf16",
+          "latency": 4649.500999221345,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Extract public declarations and inherent methods from cargo doc --no-deps --lib."""
+"""Extract public items and named methods from cargo doc --no-deps --lib."""
 import argparse
 import json
 from html.parser import HTMLParser
@@ -10,7 +10,7 @@ class Declarations(HTMLParser):
         super().__init__()
         self.declaration = ""
         self.methods = []
-        self.method = False
+        self.method = ""
         self.capture = ""
         self.parts = []
 
@@ -18,7 +18,8 @@ class Declarations(HTMLParser):
         attrs = dict(attrs)
         classes = attrs.get("class", "").split()
         if tag == "section":
-            self.method = "method" in classes and "trait-impl" not in classes
+            method_section = "method" in classes and "trait-impl" not in classes
+            self.method = attrs.get("id", "").partition(".")[2].split("-")[0] if method_section else ""
         if tag == "pre" and "item-decl" in classes or tag == "h4" and self.method:
             self.capture = tag
             self.parts = []
@@ -29,13 +30,13 @@ class Declarations(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "section":
-            self.method = False
+            self.method = ""
         if tag == self.capture:
             signature = " ".join("".join(self.parts).split())
             if tag == "pre":
                 self.declaration = signature
             elif signature:
-                self.methods.append(signature)
+                self.methods.append({"name": self.method, "signature": signature})
             self.capture = ""
 
 
@@ -52,7 +53,7 @@ def main():
         content.feed(path.read_text(encoding="utf-8"))
         if content.declaration:
             module = "::".join(path.parent.relative_to(args.crate_docs).parts)
-            entries.append({"name": parts[1], "module": module, "decl": content.declaration, "methods": content.methods})
+            entries.append({"name": parts[1], "module": module, "kind": parts[0], "decl": content.declaration, "methods": content.methods})
     if not any(item["name"] == "Tensor" and item["methods"] for item in entries):
         raise ValueError("The input must contain public fast_audio Rustdoc declarations.")
     output = Path(__file__).resolve().parents[1] / "src/data/api-index.json"

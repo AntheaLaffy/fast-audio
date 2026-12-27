@@ -12,7 +12,7 @@ source is restored as the default, preserving both this result and the earlier
 
 This is one screening context, not a confirmed gain or a statistical claim of a
 roughly 7%/9% deployment regression. The independent
-[evidence assessment](../benchmarks/results/2026-10-20-cpu-isolation-assessment.json)
+evidence assessment (historical raw artifact removed 2026-12-22)
 checks full numerical/resource/byte evidence, actual process completion and the
 required early stop. All twelve cases remain visible.
 
@@ -61,10 +61,10 @@ slow sample remains; changing estimands would change the declared decision.
 | spectrum-medium | 7212.353 | 5066.835 | 1.4107 | pass |
 | spectrum-large | 47697.349 | 34465.182 | 1.4056 | pass |
 
-The [raw screen](../benchmarks/results/2026-10-20-cpu-isolation-screen/comparison.json),
-[independent screen audit](../benchmarks/results/2026-10-20-cpu-isolation-screen-assessment.json),
-[CSV](../benchmarks/results/2026-10-20-cpu-isolation-all-cases.csv) and
-[derived summary](../benchmarks/results/2026-10-20-cpu-isolation-summary.json)
+The raw screen (historical raw artifact removed 2026-12-22),
+independent screen audit (historical raw artifact removed 2026-12-22),
+CSV (historical raw artifact removed 2026-12-22) and
+derived summary (historical raw artifact removed 2026-12-22)
 retain all values and orders. No confirmation interval is computed from this screen.
 
 ## Functional checks and mechanism evidence
@@ -72,10 +72,10 @@ retain all values and orders. No confirmation interval is computed from this scr
 The exact candidate passes portable/MKL debug/release (103 Rust tests and 16 doctests
 each), CUDA/cuDNN debug/release (152 and 17), all-target Clippy, formatting, two
 strict-provenance signed-layout Miri checks, 50 Python checks and seven separate
-experiment guards. The [functional qualification](../benchmarks/results/2026-10-20-cpu-isolation-functional-assessment.json)
+experiment guards. The functional qualification (historical raw artifact removed 2026-12-22)
 binds reports, raw logs, the 166-file producer inventory and exact builds.
 
-A supplemental [public-API probe](../benchmarks/results/2026-10-20-cpu-isolation-exceptional-assessment.json)
+A supplemental public-API probe (historical raw artifact removed 2026-12-22)
 checks 80 bindings and 2720 gradient elements across all local formulas, overwrite/
 accumulate, long contiguous and signed/aliased rows, output holes and unchanged
 sources. It connects the new long path to the already verified scalar special-value
@@ -89,7 +89,7 @@ control/candidate and reset/repeat agreement. Explicit resources stay identical 
 warmed Rust allocations stay zero. All 53 recorded build/runner/collector/worker
 processes are terminal, including the independently checked NVIDIA runner.
 
-[Read-only code-generation evidence](../benchmarks/results/2026-10-20-cpu-isolation-codegen-observation.json)
+Read-only code-generation evidence (historical raw artifact removed 2026-12-22)
 confirms the intended isolation: unary, binary and reduction entry stack reservations
 return to the control's 1320, 1192 and 24 bytes, excluding pushes. Eighteen separate
 row symbols remain. Restoring those prologues is insufficient to pass the complete-
@@ -113,7 +113,7 @@ without rerunning timings, using a fresh output path:
 .venv/bin/python benchmarks/results/2026-10-20-cpu-isolation-assess.py --contexts benchmarks/results/2026-10-20-cpu-isolation-screen --output target/cpu-isolation-reassessment.json
 ```
 
-The [restoration assessment](../benchmarks/results/2026-10-20-cpu-isolation-full-restoration-assessment.json)
+The restoration assessment (historical raw artifact removed 2026-12-22)
 checks all 71 library/native/build/worker source files against the original control
 and binds 24 restored-source regressions. Both failed/unresolved candidate families
 remain archived; existing operator/model champions stay unchanged.

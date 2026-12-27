@@ -5,7 +5,8 @@ use super::{
     fusion::{self, CpuFusedScratch, FusedStepPlan},
 };
 use crate::{
-    BinaryOperand, GradientMode, Layout, Result, SdpaOperand, Shape, Tensor,
+    BinaryOperand, DType, Error, GradientMode, Layout, Result, SdpaOperand, Shape, Tensor,
+    TypedView, TypedViewMut,
     cpu::{self, Cpu},
     error::invalid,
 };
@@ -30,6 +31,7 @@ pub(crate) enum Forward {
     Rope(Box<cpu::RopePlan>),
     Pad(Box<cpu::PadPlan>),
     Cat(Box<cpu::CatPlan>),
+    Cast(Box<cpu::CastPlan>),
 }
 pub(crate) enum Backward {
     Unary(Box<cpu::UnaryBackward>),
@@ -50,6 +52,16 @@ pub(crate) enum Backward {
     Rope(Box<cpu::RopeBackward>),
     Pad(Box<cpu::PadBackward>),
     Cat(Box<cpu::CatBackward>),
+    Cast(Box<cpu::CastBackward>),
+}
+fn require_f32_dtype(dtype: DType) -> Result<()> {
+    if dtype != DType::F32 {
+        return Err(Error::Unsupported(
+            "strict FP32 cpu::Tape only supports DType::F32; use cpu::TypedTape for mixed precision"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 fn memory(workspace: usize, metadata: usize) -> PlanMemory {
     PlanMemory {
@@ -66,10 +78,12 @@ impl Backend for Host {
     fn check(&self, _: &Tensor) -> Result<()> {
         Ok(())
     }
-    fn zeros(&self, shape: &Shape) -> Result<Tensor> {
+    fn zeros(&self, shape: &Shape, dtype: DType) -> Result<Tensor> {
+        require_f32_dtype(dtype)?;
         Tensor::zeros(shape.dims())
     }
-    fn scalar(&self, value: f32) -> Result<Tensor> {
+    fn scalar(&self, value: f32, dtype: DType) -> Result<Tensor> {
+        require_f32_dtype(dtype)?;
         Tensor::from_vec([], vec![value])
     }
     fn clear(&self, tensor: &mut Tensor) -> Result<()> {
@@ -91,60 +105,64 @@ impl Backend for Host {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<&Layout>; 3],
-        output: &Layout,
+        inputs: [Option<(&Layout, DType)>; 3],
+        output: (&Layout, DType),
     ) -> Result<Forward> {
-        let a = inputs[0].unwrap();
+        require_f32_dtype(output.1)?;
+        for entry in inputs.iter().flatten() {
+            require_f32_dtype(entry.1)?;
+        }
+        let a = inputs[0].unwrap().0;
+        let b = inputs[1].map(|(l, _)| l);
+        let c = inputs[2].map(|(l, _)| l);
+        let output = output.0;
         Ok(match op {
             Operation::Unary(op) => Forward::Unary(Box::new(cpu::UnaryPlan::new(*op, a, output)?)),
-            Operation::Binary(op) => Forward::Binary(Box::new(cpu::BinaryPlan::new(
-                *op,
-                a,
-                inputs[1].unwrap(),
-                output,
-            )?)),
+            Operation::Binary(op) => {
+                Forward::Binary(Box::new(cpu::BinaryPlan::new(*op, a, b.unwrap(), output)?))
+            }
             Operation::Reduce(spec) => {
                 Forward::Reduce(Box::new(cpu::ReducePlan::new(spec, a, output)?))
             }
             Operation::Matmul => Forward::Matmul(Box::new(cpu::MatmulPlan::new(
                 self.0,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Bmm(spec) => Forward::Bmm(Box::new(cpu::BatchedMatmulPlan::new(
                 self.0,
                 spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Sdpa(spec) => Forward::Sdpa(Box::new(cpu::SdpaPlan::new(
                 *spec,
                 a,
-                inputs[1].unwrap(),
-                inputs[2].unwrap(),
+                b.unwrap(),
+                c.unwrap(),
                 output,
             )?)),
             Operation::Conv1d(spec) => Forward::Conv1d(Box::new(cpu::Conv1dPlan::new(
                 self.0,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::Conv2d(spec) => Forward::Conv2d(Box::new(cpu::Conv2dPlan::new(
                 self.0,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 output,
             )?)),
             Operation::ConvTranspose1d(spec) => Forward::ConvTranspose1d(Box::new(
-                cpu::ConvTranspose1dPlan::new(self.0, *spec, a, inputs[1].unwrap(), output)?,
+                cpu::ConvTranspose1dPlan::new(self.0, *spec, a, b.unwrap(), output)?,
             )),
             Operation::ConvTranspose2d(spec) => Forward::ConvTranspose2d(Box::new(
-                cpu::ConvTranspose2dPlan::new(self.0, *spec, a, inputs[1].unwrap(), output)?,
+                cpu::ConvTranspose2dPlan::new(self.0, *spec, a, b.unwrap(), output)?,
             )),
             Operation::Stft { spec, window } => Forward::Stft(Box::new(
                 cpu::StftPlan::with_window_slice(self.0, *spec, window.as_deref(), a, output)?,
@@ -167,23 +185,43 @@ impl Backend for Host {
             }
             Operation::Rope(spec) => Forward::Rope(Box::new(cpu::RopePlan::new(spec, a, output)?)),
             Operation::Pad(spec) => Forward::Pad(Box::new(cpu::PadPlan::new(spec, a, output)?)),
-            Operation::Cat(spec) => Forward::Cat(Box::new(cpu::CatPlan::new(
-                spec,
-                a,
-                inputs[1].unwrap(),
-                output,
-            )?)),
+            Operation::Cat(spec) => {
+                Forward::Cat(Box::new(cpu::CatPlan::new(spec, a, b.unwrap(), output)?))
+            }
+            Operation::Cast(spec) => Forward::Cast(Box::new(cpu::CastPlan::new(*spec, a, output)?)),
+            Operation::ComplexConj | Operation::ComplexBinary(_) | Operation::ComplexAbs { .. } => {
+                return Err(invalid(
+                    "the FP32 host backend does not support Complex64 operations",
+                ));
+            }
+            Operation::Embedding(_)
+            | Operation::IndexSelect(_)
+            | Operation::Gather(_)
+            | Operation::ScatterAdd(_) => {
+                return Err(invalid(
+                    "indexing operations require cpu::TypedTape (auxiliary index leaves)",
+                ));
+            }
         })
     }
     fn backward_plan(
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<&Layout>; 3],
-        upstream: &Layout,
-        output: &Layout,
+        inputs: [Option<(&Layout, DType)>; 3],
+        upstream: (&Layout, DType),
+        output: (&Layout, DType),
     ) -> Result<Backward> {
-        let a = inputs[0].unwrap();
+        require_f32_dtype(upstream.1)?;
+        require_f32_dtype(output.1)?;
+        for entry in inputs.iter().flatten() {
+            require_f32_dtype(entry.1)?;
+        }
+        let a = inputs[0].unwrap().0;
+        let b = inputs[1].map(|(l, _)| l);
+        let c = inputs[2].map(|(l, _)| l);
+        let upstream = upstream.0;
+        let output = output.0;
         let side = if operand == 0 {
             BinaryOperand::Left
         } else {
@@ -197,7 +235,7 @@ impl Backend for Host {
                 *op,
                 side,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -208,7 +246,7 @@ impl Backend for Host {
                 self.0,
                 side,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -217,7 +255,7 @@ impl Backend for Host {
                 side,
                 spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -231,8 +269,8 @@ impl Backend for Host {
                     sdpa_op,
                     *spec,
                     a,
-                    inputs[1].unwrap(),
-                    inputs[2].unwrap(),
+                    b.unwrap(),
+                    c.unwrap(),
                     upstream,
                     output,
                 )?))
@@ -242,7 +280,7 @@ impl Backend for Host {
                 side,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -251,7 +289,7 @@ impl Backend for Host {
                 side,
                 *spec,
                 a,
-                inputs[1].unwrap(),
+                b.unwrap(),
                 upstream,
                 output,
             )?)),
@@ -261,7 +299,7 @@ impl Backend for Host {
                     side,
                     *spec,
                     a,
-                    inputs[1].unwrap(),
+                    b.unwrap(),
                     upstream,
                     output,
                 )?))
@@ -272,7 +310,7 @@ impl Backend for Host {
                     side,
                     *spec,
                     a,
-                    inputs[1].unwrap(),
+                    b.unwrap(),
                     upstream,
                     output,
                 )?))
@@ -319,6 +357,22 @@ impl Backend for Host {
             Operation::Cat(spec) => Backward::Cat(Box::new(cpu::CatBackward::new(
                 side, spec, upstream, output,
             )?)),
+            Operation::Cast(spec) => {
+                Backward::Cast(Box::new(cpu::CastBackward::new(*spec, upstream, output)?))
+            }
+            Operation::ComplexConj | Operation::ComplexBinary(_) | Operation::ComplexAbs { .. } => {
+                return Err(invalid(
+                    "the FP32 host backend does not support Complex64 operations",
+                ));
+            }
+            Operation::Embedding(_)
+            | Operation::IndexSelect(_)
+            | Operation::Gather(_)
+            | Operation::ScatterAdd(_) => {
+                return Err(invalid(
+                    "indexing operations require cpu::TypedTape (auxiliary index leaves)",
+                ));
+            }
         })
     }
     fn dependencies(plan: &Backward) -> [bool; 3] {
@@ -340,6 +394,7 @@ impl Backend for Host {
             Backward::Rope(p) => [p.input_required(), false, false],
             Backward::Pad(p) => [p.input_required(), false, false],
             Backward::Cat(p) => pad(p.input_dependencies()),
+            Backward::Cast(p) => [p.input_required(), false, false],
         }
     }
     fn forward_memory(plan: &Forward) -> PlanMemory {
@@ -362,6 +417,7 @@ impl Backend for Host {
             Forward::Rope(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::Pad(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::Cat(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
+            Forward::Cast(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
         }
     }
     fn backward_memory(plan: &Backward) -> PlanMemory {
@@ -384,6 +440,7 @@ impl Backend for Host {
             Backward::Rope(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::Pad(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::Cat(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
+            Backward::Cast(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
         }
     }
     fn project_memory(plan: &cpu::ViewBackward) -> PlanMemory {
@@ -399,8 +456,10 @@ impl Backend for Host {
         base: &Shape,
         view: &Layout,
         upstream: &Layout,
+        dtype: DType,
         limit: usize,
     ) -> Result<cpu::ViewBackward> {
+        require_f32_dtype(dtype)?;
         cpu::ViewBackward::new(base.dims(), view, upstream, limit)
     }
     fn forward(
@@ -441,6 +500,11 @@ impl Backend for Host {
             Forward::Rope(p) => p.run(a.as_ref().unwrap(), &mut out),
             Forward::Pad(p) => p.run(a.as_ref().unwrap(), &mut out),
             Forward::Cat(p) => p.run(a.as_ref().unwrap(), b.as_ref().unwrap(), &mut out),
+            Forward::Cast(p) => {
+                let src = TypedView::F32(a.unwrap());
+                let mut dst = TypedViewMut::F32(out);
+                p.run(&src, &mut dst)
+            }
         }
     }
     fn backward(
@@ -475,11 +539,16 @@ impl Backend for Host {
             Backward::Rope(p) => p.run(&dy, &mut out, mode),
             Backward::Pad(p) => p.run(&dy, &mut out, mode),
             Backward::Cat(p) => p.run(&dy, &mut out, mode),
+            Backward::Cast(p) => {
+                let up = TypedView::F32(dy);
+                let mut dst = TypedViewMut::F32(out);
+                p.run(&up, &mut dst, mode)
+            }
         }
     }
     fn project(
         &self,
-        plan: &cpu::ViewBackward,
+        plan: &mut cpu::ViewBackward,
         upstream: Read<'_, Tensor>,
         output: &mut Tensor,
         mode: GradientMode,

@@ -1,22 +1,29 @@
 #include <mkl.h>
 #include <stddef.h>
 
+static _Thread_local int fa_mkl_last_threads = -1;
+
+static inline void fa_mkl_set_threads(int threads) {
+    if (threads != fa_mkl_last_threads) {
+        mkl_set_num_threads_local(threads);
+        fa_mkl_last_threads = threads;
+    }
+}
+
 void fa_mkl_sgemm(int m, int n, int k, const float *a, const float *b,
                    float *c, int threads) {
-    int previous = mkl_set_num_threads_local(threads);
+    fa_mkl_set_threads(threads);
     cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, m, n, k,
                 1.0f, a, k, b, n, 0.0f, c, n);
-    mkl_set_num_threads_local(previous);
 }
 
 void fa_mkl_sgemm_layout(int m, int n, int k, int ta, int tb,
                         int lda, int ldb, int ldc, const float *a,
                         const float *b, float *c, int accumulate, int threads) {
-    int previous = mkl_set_num_threads_local(threads);
+    fa_mkl_set_threads(threads);
     cblas_sgemm(CblasRowMajor, ta ? CblasTrans : CblasNoTrans,
                 tb ? CblasTrans : CblasNoTrans, m, n, k, 1.0f,
                 a, lda, b, ldb, accumulate ? 1.0f : 0.0f, c, ldc);
-    mkl_set_num_threads_local(previous);
 }
 
 static int fft_create(void **out, int n, int batch, int threads, int inverse) {
@@ -56,22 +63,18 @@ void fa_mkl_fft_destroy(void *plan) {
 }
 
 void fa_mkl_vs_tanh(int n, const float *x, float *y) {
-    int previous = mkl_set_num_threads_local(1);
+    fa_mkl_set_threads(1);
     vmsTanh(n, x, y, VML_HA | VML_FTZDAZ_OFF | VML_ERRMODE_IGNORE);
-    mkl_set_num_threads_local(previous);
 }
 void fa_mkl_vs_exp(int n, const float *x, float *y) {
-    int previous = mkl_set_num_threads_local(1);
+    fa_mkl_set_threads(1);
     vmsExp(n, x, y, VML_HA | VML_FTZDAZ_OFF | VML_ERRMODE_IGNORE);
-    mkl_set_num_threads_local(previous);
 }
 void fa_mkl_vs_ln(int n, const float *x, float *y) {
-    int previous = mkl_set_num_threads_local(1);
+    fa_mkl_set_threads(1);
     vmsLn(n, x, y, VML_HA | VML_FTZDAZ_OFF | VML_ERRMODE_IGNORE);
-    mkl_set_num_threads_local(previous);
 }
 void fa_mkl_vs_sqrt(int n, const float *x, float *y) {
-    int previous = mkl_set_num_threads_local(1);
+    fa_mkl_set_threads(1);
     vmsSqrt(n, x, y, VML_HA | VML_FTZDAZ_OFF | VML_ERRMODE_IGNORE);
-    mkl_set_num_threads_local(previous);
 }

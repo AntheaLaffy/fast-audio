@@ -21,7 +21,8 @@ Authoritative operator workload definitions and reproducibility artifacts.
 
 | Dir | Domain | Depends On | Purpose |
 | --- | --- | --- | --- |
-| `results/` | Reproduction | Measurement harness | Boundary only; internals not indexed. Raw reports, sources/executables, compressed or chunked exact profiler streams with restore receipts, archived analysis scripts and sealed/regenerable FP32 payloads |
+| `results/` | Retired legacy boundary | Measurement harness | Empty after 2026-12-22 historical cleanup; legacy raw files are not part of the current publication store |
+| `receipts/v1/` | Publication | Measurement producers and SQLite importer | Append-only standardized receipts grouped by stable suite/stratum ID and run ID |
 | [protocols/](protocols/CODEMAP.md) | Measurement | Collector and assessor | Predeclared measurement policies and artifact identities |
 
 ## Files
@@ -31,3 +32,4 @@ Authoritative operator workload definitions and reproducibility artifacts.
 | `workloads.json` | Measurement | Versioned, shared seven-case matrix/Conv1d/STFT workload suite |
 | `requirements-cpu.txt` | Environment | Observed exact CPU comparison Python package versions and index |
 | `champions.json` | Reproduction | Current accepted artifact per hardware stratum, assessment and source/binary identity |
+| `protocols/benchmark-receipt-v1.schema.json` | Publication contract | Stable measurement-to-website receipt schema, with explicit metric roles and publish filters |

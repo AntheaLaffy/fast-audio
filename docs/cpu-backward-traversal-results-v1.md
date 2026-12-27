@@ -14,10 +14,10 @@ evidence cannot exclude slowdown beyond 5%. The original scalar backward source
 is restored as the default. No extra confirmations, discarded blocks, changed
 thresholds or champion reset are used.
 
-The [full evidence audit](../benchmarks/results/2026-10-20-cpu-backward-assessment.json)
+The full evidence audit (historical raw artifact removed 2026-12-22)
 binds functional checks, exact builds, two screens, the frozen selection, all five
 confirmations, payload/transport recovery and separate profiles. The
-[decision assessment](../benchmarks/results/2026-10-20-cpu-backward-confirmation-assessment.json)
+decision assessment (historical raw artifact removed 2026-12-22)
 recomputes the numerical gates and statistical decision. This is a native CPU
 optimization experiment, with no fresh Torch timing or NVIDIA latency qualification.
 
@@ -38,7 +38,7 @@ remain unchanged. Candidate source/ELF archives remain preserved after restorati
 
 The first full screen has primary point speedup 1.5250 and a nearly exhausted
 small-case guard. The second has 1.5732 and passes every screening point gate. Freeze
-the [selection](../benchmarks/results/2026-10-20-cpu-backward-selection.json) before
+the selection (historical raw artifact removed 2026-12-22) before
 collecting exactly five fresh contexts. Each context contains all twelve cases and
 six paired blocks, with balanced control/candidate order and rotated/reversed case
 order. Inputs, warmups, timed updates, resets and repeats retain the original worker
@@ -74,12 +74,12 @@ changing to a favorable median statistic would change the frozen estimand.
 | spectrum-medium | 7760.268 | 5485.744 | 1.4086 | 1.3091 | pass |
 | spectrum-large | 48672.673 | 35877.082 | 1.3659 | 1.3565 | pass |
 
-![Paired speedups and simultaneous lower bounds; red marks the unresolved guard](../benchmarks/results/2026-10-20-cpu-backward-all-cases.svg)
+!Paired speedups and simultaneous lower bounds; red marks the unresolved guard (historical raw artifact removed 2026-12-22)
 
 Purple rows belong to the primary audio set; all rows are guards. Each horizontal
 segment connects a lower bound to its estimate and is not a symmetric interval.
-The red dashed line is the per-case guard. The [CSV](../benchmarks/results/2026-10-20-cpu-backward-all-cases.csv)
-and [derived summary](../benchmarks/results/2026-10-20-cpu-backward-summary.json)
+The red dashed line is the per-case guard. The CSV (historical raw artifact removed 2026-12-22)
+and derived summary (historical raw artifact removed 2026-12-22)
 retain every case. No aggregate hides the tiny guard or qualifies the whole framework.
 
 ## Correctness, resources and diagnostics
@@ -107,7 +107,7 @@ from 22.04% to 8.39%. Remaining contraction and `tanhf32` work occupy larger rel
 shares. These are sampled proportions, not isolated absolute cost differences; frame
 unwinds and sparse samples leave blind spots.
 
-[Read-only disassembly](../benchmarks/results/2026-10-20-cpu-backward-codegen-observation.json)
+Read-only disassembly (historical raw artifact removed 2026-12-22)
 also records larger candidate backward entries and stack reservations. This motivates
 separating scalar and row execution bodies in a later experiment. Code size and
 prologue differences alone do not establish the cause of the tiny-case effect.
@@ -135,9 +135,9 @@ project root, use a fresh output path to recompute the full decision:
 
 Each `trace.perf.data.gz` losslessly recovers its original profiler stream; the profile
 receipt records both hashes. `fa-training.gz` similarly recovers each exact executable.
-The [default-source restoration](../benchmarks/results/2026-10-20-cpu-backward-default-source-restoration.json)
+The default-source restoration (historical raw artifact removed 2026-12-22)
 records byte equality with the original control's three backward/copy source files;
-the [restoration assessment](../benchmarks/results/2026-10-20-cpu-backward-default-restoration-assessment.json)
+the restoration assessment (historical raw artifact removed 2026-12-22)
 checks all 71 compiled library/native/build source files and 24 targeted restored-source
 regressions. Candidate commits, binaries and evidence
 remain available, and existing operator/model champions are unchanged.

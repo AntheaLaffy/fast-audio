@@ -52,17 +52,17 @@ scope and are not acceptance decisions.
 | NVIDIA | eager CUDA Graph | 1.07640 | 25 / 31 |
 | NVIDIA | compiled CUDA Graph | 1.04702 | 28 / 28 |
 
-The [complete table](../benchmarks/results/2026-10-19-pointwise-v2-all-cases.csv)
+The complete table (historical raw artifact removed 2026-12-22)
 contains all 336 host/case/comparator rows, wall medians/ranges, paired ratios,
 stream-event medians and preparation/first-call costs. The
-[analysis receipt](../benchmarks/results/2026-10-19-pointwise-v2-analysis.json)
+analysis receipt (historical raw artifact removed 2026-12-22)
 also reports each size/layout regime. No fastest-mode oracle replaces the individual
 comparators. The figure preserves every case; colors clip at 1/16x and 16x while
 labels and the table retain the ratios.
 
-![Every pointwise case and Torch comparison mode](../benchmarks/results/2026-10-19-pointwise-v2-all-cases.png)
+!Every pointwise case and Torch comparison mode (historical raw artifact removed 2026-12-22)
 
-[Vector figure](../benchmarks/results/2026-10-19-pointwise-v2-all-cases.svg).
+Vector figure (historical raw artifact removed 2026-12-22).
 
 The following losses show why the aggregate is insufficient. Latencies are warmed
 wall medians in microseconds; the final column remains the paired geometric ratio,
@@ -118,7 +118,7 @@ unchanged. The same-version `/usr/lib/nsight-systems/host-linux-x64/QdstrmImport
 converts those exact streams afterward, followed by `nsys stats`; no workload is
 rerun. This follows NVIDIA's [same-version postprocessing requirement](https://docs.nvidia.com/nsight-systems/2023.2/pdf/UserGuide.pdf).
 
-The [profile audit](../benchmarks/results/2026-10-19-pointwise-v2-profile-audit.json)
+The profile audit (historical raw artifact removed 2026-12-22)
 verifies original/converted/compressed hashes and directly queries recovered SQLite
 events. Each capture has exactly 1,000 pointwise kernels correlated with 1,000
 successful `cudaLaunchKernel_v7000` calls on one stream, with no overlapping kernels.
@@ -141,20 +141,20 @@ missing; 64-bit division and row layout are hypotheses, not demonstrated sole ca
 
 ## Evidence, recovery and next work
 
-The [complete assessor](../benchmarks/results/2026-10-19-pointwise-v2-assessment.json)
+The complete assessor (historical raw artifact removed 2026-12-22)
 checks declared cases/modes/counts/order, recorded numerical/repeat gates, source
 archives, exact compressed binaries, build receipts, worker logs and profiles.
-The [producer/transcript audit](../benchmarks/results/2026-10-19-pointwise-v2-analysis.py)
+The producer/transcript audit (historical raw artifact removed 2026-12-22)
 additionally matches both 115-file source inventories to the committed producer and
 all 1,232 Intel / 3,024 NVIDIA ready/measurement/shutdown messages to their receipts.
 The plotted image and table hashes are sealed in its JSON result and the image was
 visually inspected. There are no runtime source changes in this evidence closeout.
 
-- [Intel original report](../benchmarks/results/2026-10-19-pointwise-v2-intel-characterization/comparison.json).
-- [NVIDIA original report](../benchmarks/results/2026-10-19-pointwise-v2-nvidia-characterization/comparison.json).
-- [Original-stream postprocessing receipt](../benchmarks/results/2026-10-19-pointwise-v2-nvidia-profile-recovery/postprocessing.json)
-  and [recovery source](../benchmarks/results/2026-10-19-pointwise-v2-recover-profiles.py).
-- [Independent event/hash audit source](../benchmarks/results/2026-10-19-pointwise-v2-profile-audit.py).
+- Intel original report (historical raw artifact removed 2026-12-22).
+- NVIDIA original report (historical raw artifact removed 2026-12-22).
+- Original-stream postprocessing receipt (historical raw artifact removed 2026-12-22)
+  and recovery source (historical raw artifact removed 2026-12-22).
+- Independent event/hash audit source (historical raw artifact removed 2026-12-22).
 
 Source archives, exact measured executables, CPU perf data and original/converted GPU
 traces are retained compressed. Raw FP32 arrays remain on the collecting hosts.

@@ -1,0 +1,279 @@
+{
+  "schema_version": 1,
+  "id": "a5-rtx4090",
+  "run_id": "20261227T083824307742Z",
+  "measured_at": "2026-12-27T08:38:24.307742Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "c6c0758+worktree",
+  "protocol_id": "a5-v1",
+  "stratum": "NVIDIA GeForce RTX 4090",
+  "boundary": "BF16 MLP, SwiGLU, Transformer and Conv1d captured training steps",
+  "source": "benchmarks/results/2026-12-27-debt-closeout/a5_rtx4090.json",
+  "source_sha256": "3b5cbbb77346c87c626e48d2462588d6e8f92d2d1df2a9c7f28313c266e1493c",
+  "context": {
+    "suite": "A5 · BF16 training",
+    "device_class": "cuda",
+    "source_retained": false,
+    "torch_version": "2.12.1+cu130",
+    "cuda_version": "13.0",
+    "cudnn_version": 92000,
+    "max_50step_rel_err": 0.00939855715772602,
+    "blocks": 5,
+    "warmup": 20,
+    "iters": 100,
+    "arch": "sm_89",
+    "comparison_label": "PyTorch"
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "bf16_mlp",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 50.615,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 51.187,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 51.588,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 120.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 18379248.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_bf16",
+          "latency": 98.47618639469147,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "bf16",
+          "latency": 85.51124483346939,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "amp_bf16",
+          "latency": 1605.5740416049957,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_swiglu",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 456.983,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 458.166,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 473.945,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 120.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 171972984.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_bf16",
+          "latency": 557.1627989411354,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "bf16",
+          "latency": 479.23438251018524,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "amp_bf16",
+          "latency": 1461.852341890335,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_transformer",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 489.646,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 491.218,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 492.08,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 4333880.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 157440856.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_bf16",
+          "latency": 607.6376885175705,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "bf16",
+          "latency": 502.9700696468353,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "amp_bf16",
+          "latency": 3428.669646382332,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_conv1d",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 191.922,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 192.324,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 192.654,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 14155896.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 108540368.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_bf16",
+          "latency": 285.05921363830566,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "bf16",
+          "latency": 277.2444859147072,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "amp_bf16",
+          "latency": 1967.1069458127022,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

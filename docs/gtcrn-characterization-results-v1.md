@@ -60,9 +60,9 @@ control campaign and better operating-condition evidence; this variation cannot 
 resolved by discarding slow samples. GPU clocks also remain driver-managed.
 
 Raw contexts:
-[Intel](../benchmarks/results/2026-10-17-gtcrn-characterization-intel-eager/comparison.json),
-[NVIDIA eager](../benchmarks/results/2026-10-17-gtcrn-characterization-nvidia-eager/comparison.json),
-[NVIDIA prepared graph](../benchmarks/results/2026-10-17-gtcrn-characterization-nvidia-capture/comparison.json).
+Intel (historical raw artifact removed 2026-12-22),
+NVIDIA eager (historical raw artifact removed 2026-12-22),
+NVIDIA prepared graph (historical raw artifact removed 2026-12-22).
 
 ## Process memory
 
@@ -133,7 +133,7 @@ Declare their candidate budget and confirmation before collecting outcome data.
 
 ## Artifact recovery and verification
 
-The [audit](../benchmarks/results/2026-10-17-gtcrn-characterization-assessment.json)
+The audit (historical raw artifact removed 2026-12-22)
 recomputes every paired summary/order, checks worker counts/features, asserts recorded
 numerical gates and verifies all five source archives. Every archive contains the same
 78 source hashes. The characterization archives were restored into empty directories,
@@ -141,12 +141,12 @@ rebuilt offline and passed 22 Intel / 29 NVIDIA Rust release tests plus 15 Pytho
 on each host. This establishes functional recovery, not byte-identical rebuilding.
 
 Exact measured binaries are additionally preserved as `gtcrn-infer.gz` in the
-[Intel profile](../benchmarks/results/2026-10-17-gtcrn-profile-intel/profile.json) and
-[NVIDIA profile](../benchmarks/results/2026-10-17-gtcrn-profile-nvidia/profile.json)
+Intel profile (historical raw artifact removed 2026-12-22) and
+NVIDIA profile (historical raw artifact removed 2026-12-22)
 directories. Their decompressed SHA-256 matches the frozen identity in every relevant
 comparison. Profile data is retained as `profile.perf.data.gz`, `trace.qdstrm.gz`,
 `trace.nsys-rep` and `trace.sqlite.gz`; decompression preserves recorded raw bytes.
-The NVIDIA [postprocessing companion](../benchmarks/results/2026-10-17-gtcrn-profile-nvidia/postprocessing.json)
+The NVIDIA postprocessing companion (historical raw artifact removed 2026-12-22)
 inventories its intermediate/imported traces; the original profile report predates that
 import. Uncompressed profiler files and procedural FP32 outputs stay ignored, while
 compressed diagnostic artifacts, reports, commands and recoverable source are tracked.
@@ -160,6 +160,6 @@ To recompute the audit without rerunning any benchmark:
 
 The archived runner and analysis are one-context evidence under the results boundary,
 not additional maintained benchmark entry points. The prior rejected integration check
-and its [successful frozen rerun](../benchmarks/results/2026-10-17-gtcrn-harness-mkl-v2/validation.json)
+and its successful frozen rerun (historical raw artifact removed 2026-12-22)
 also remain available. General optimizing-compiler/vendor baselines, licensed speech
 quality, streaming state, exact peak memory and training remain open.

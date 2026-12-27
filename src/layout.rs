@@ -107,6 +107,48 @@ impl Layout {
             non_overlapping,
         })
     }
+    /// Express complex element strides in FP32 units with a final real/imaginary axis.
+    pub fn as_real(&self) -> Result<Layout> {
+        let mut dims = self.shape().dims().to_vec();
+        dims.push(2);
+        let mut strides = Vec::with_capacity(self.strides().len() + 1);
+        for &stride in self.strides() {
+            strides.push(
+                stride
+                    .checked_mul(2)
+                    .ok_or_else(|| invalid("complex view stride overflows"))?,
+            );
+        }
+        strides.push(1);
+        Layout::from_strides(
+            dims,
+            strides,
+            self.offset()
+                .checked_mul(2)
+                .ok_or_else(|| invalid("complex view offset overflows"))?,
+        )
+    }
+
+    /// Interpret a trailing pair of adjacent FP32 components as one complex element.
+    pub fn as_complex(&self) -> Result<Layout> {
+        let Some((&2, dims)) = self.shape.dims().split_last() else {
+            return Err(invalid("complex views require a trailing pair axis"));
+        };
+        let (&last, outer) = self.strides.split_last().unwrap();
+        if (!self.shape.is_empty() && last != 1)
+            || !self.offset.is_multiple_of(2)
+            || outer.iter().any(|s| s % 2 != 0)
+        {
+            return Err(invalid(
+                "complex views require adjacent components and pair-aligned strides and offset",
+            ));
+        }
+        Layout::from_strides(
+            dims,
+            outer.iter().map(|s| s / 2).collect::<Vec<_>>(),
+            self.offset / 2,
+        )
+    }
     pub fn shape(&self) -> &Shape {
         &self.shape
     }

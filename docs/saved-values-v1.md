@@ -143,10 +143,10 @@ These observations exclude vendor/OS internals and do not measure lock/refcount 
 Both hosts freeze the same 96 source hashes; source archives, logs and producer bytes
 verify without replacing outcomes or rerunning completed commands.
 
-- [Intel checks](../benchmarks/results/2026-10-18-saved-values-intel-validation/validation.json).
-- [NVIDIA checks](../benchmarks/results/2026-10-18-saved-values-nvidia-validation/validation.json).
-- [Evidence assessment](../benchmarks/results/2026-10-18-saved-values-assessment.json)
-  and [assessment runner](../benchmarks/results/2026-10-18-saved-values-assessment.py).
+- Intel checks (historical raw artifact removed 2026-12-22).
+- NVIDIA checks (historical raw artifact removed 2026-12-22).
+- Evidence assessment (historical raw artifact removed 2026-12-22)
+  and assessment runner (historical raw artifact removed 2026-12-22).
 
 No isolated archive rebuilding, new model collection, latency comparison, exact memory
 peak or performance promotion is claimed. The view-adjoint section is a specification;

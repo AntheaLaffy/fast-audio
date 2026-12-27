@@ -1,0 +1,317 @@
+[
+  {
+    "fa": {
+      "spectrum-medium": 221.3189375,
+      "spectrum-large": 750.0874375,
+      "wave-multichannel": 437.47653125,
+      "wave-long": 453.71240625,
+      "norm-layernorm-256": 397.2145625,
+      "norm-rmsnorm-512": 247.49440625000003,
+      "softmax-256": 1146.84721875,
+      "bmm-linear": 2688.820125,
+      "sdpa-causal-t128-d64": 1958.6638124999997,
+      "audio-transformer-step-adamw": 3133.797375,
+      "spectral-vocoder-step-adamw": 1850.0463124999999
+    },
+    "pt": {
+      "spectrum-medium": {
+        "eager_us": 3265.571140625,
+        "inductor_us": 900.899359375
+      },
+      "spectrum-large": {
+        "eager_us": 15966.832625,
+        "inductor_us": 4973.483375
+      },
+      "wave-multichannel": {
+        "eager_us": 1063.9469375,
+        "inductor_us": 765.122375
+      },
+      "wave-long": {
+        "eager_us": 1039.93309375,
+        "inductor_us": 730.77515625
+      },
+      "norm-layernorm-256": {
+        "eager_us": 644.154734375,
+        "inductor_us": 505.67890625
+      },
+      "norm-rmsnorm-512": {
+        "eager_us": 1463.98521875,
+        "inductor_us": 396.264171875
+      },
+      "softmax-256": {
+        "eager_us": 1404.39146875,
+        "inductor_us": 1284.33184375
+      },
+      "bmm-linear": {
+        "eager_us": 3520.0764999999997,
+        "inductor_us": 2954.494666666667
+      },
+      "sdpa-causal-t128-d64": {
+        "eager_us": 2646.7751875,
+        "inductor_us": 2782.6011875
+      },
+      "audio-transformer-step-adamw": {
+        "eager_us": 3793.44375,
+        "fused_eager_us": 3353.599125,
+        "inductor_us": 2860.47325
+      },
+      "spectral-vocoder-step-adamw": {
+        "eager_us": 3243.3,
+        "fused_eager_us": 3147.7755,
+        "inductor_us": 2225.226625
+      }
+    }
+  },
+  {
+    "fa": {
+      "spectrum-medium": 272.3285,
+      "spectrum-large": 727.13490625,
+      "wave-multichannel": 453.0168125,
+      "wave-long": 465.13990625,
+      "norm-layernorm-256": 402.67009375,
+      "norm-rmsnorm-512": 248.953640625,
+      "softmax-256": 1135.2835,
+      "bmm-linear": 2707.008875,
+      "sdpa-causal-t128-d64": 1958.525,
+      "audio-transformer-step-adamw": 3140.816375,
+      "spectral-vocoder-step-adamw": 1940.5455000000002
+    },
+    "pt": {
+      "spectrum-medium": {
+        "eager_us": 3484.891515625,
+        "inductor_us": 1061.60965625
+      },
+      "spectrum-large": {
+        "eager_us": 15783.43015625,
+        "inductor_us": 7283.73021875
+      },
+      "wave-multichannel": {
+        "eager_us": 2050.0436875,
+        "inductor_us": 1052.01909375
+      },
+      "wave-long": {
+        "eager_us": 1340.13971875,
+        "inductor_us": 895.051
+      },
+      "norm-layernorm-256": {
+        "eager_us": 934.54475,
+        "inductor_us": 650.847890625
+      },
+      "norm-rmsnorm-512": {
+        "eager_us": 1862.297,
+        "inductor_us": 691.658703125
+      },
+      "softmax-256": {
+        "eager_us": 1780.98615625,
+        "inductor_us": 1867.17328125
+      },
+      "bmm-linear": {
+        "eager_us": 5599.169875,
+        "inductor_us": 4771.725375
+      },
+      "sdpa-causal-t128-d64": {
+        "eager_us": 4367.420375,
+        "inductor_us": 4758.0710625
+      },
+      "audio-transformer-step-adamw": {
+        "eager_us": 3816.7936875,
+        "fused_eager_us": 3290.468625,
+        "inductor_us": 2891.561125
+      },
+      "spectral-vocoder-step-adamw": {
+        "eager_us": 3434.316875,
+        "fused_eager_us": 3344.958625,
+        "inductor_us": 2267.6968125
+      }
+    }
+  },
+  {
+    "fa": {
+      "spectrum-medium": 220.88925,
+      "spectrum-large": 722.8233124999999,
+      "wave-multichannel": 443.66253125,
+      "wave-long": 460.98434375,
+      "norm-layernorm-256": 400.38348437499997,
+      "norm-rmsnorm-512": 276.02709375,
+      "softmax-256": 1179.9327187499998,
+      "bmm-linear": 2655.625791666667,
+      "sdpa-causal-t128-d64": 2027.4669374999999,
+      "audio-transformer-step-adamw": 3120.1323125,
+      "spectral-vocoder-step-adamw": 1828.9146875
+    },
+    "pt": {
+      "spectrum-medium": {
+        "eager_us": 3479.7956875,
+        "inductor_us": 877.5205625
+      },
+      "spectrum-large": {
+        "eager_us": 15756.9710625,
+        "inductor_us": 5200.5870625
+      },
+      "wave-multichannel": {
+        "eager_us": 1784.33159375,
+        "inductor_us": 1110.20375
+      },
+      "wave-long": {
+        "eager_us": 1165.819625,
+        "inductor_us": 757.5431875
+      },
+      "norm-layernorm-256": {
+        "eager_us": 664.142171875,
+        "inductor_us": 548.59678125
+      },
+      "norm-rmsnorm-512": {
+        "eager_us": 1528.426796875,
+        "inductor_us": 433.18115625
+      },
+      "softmax-256": {
+        "eager_us": 1544.09746875,
+        "inductor_us": 1373.685375
+      },
+      "bmm-linear": {
+        "eager_us": 2907.552833333333,
+        "inductor_us": 3027.0280416666665
+      },
+      "sdpa-causal-t128-d64": {
+        "eager_us": 2681.9905625,
+        "inductor_us": 2729.9824375
+      },
+      "audio-transformer-step-adamw": {
+        "eager_us": 3644.6545,
+        "fused_eager_us": 3318.58,
+        "inductor_us": 2815.6894375
+      },
+      "spectral-vocoder-step-adamw": {
+        "eager_us": 3339.3629375,
+        "fused_eager_us": 3259.0333125,
+        "inductor_us": 2233.3179375
+      }
+    }
+  },
+  {
+    "fa": {
+      "spectrum-medium": 220.54971875,
+      "spectrum-large": 736.4845624999999,
+      "wave-multichannel": 438.00146875,
+      "wave-long": 452.48515625,
+      "norm-layernorm-256": 402.58946875,
+      "norm-rmsnorm-512": 245.590015625,
+      "softmax-256": 1129.69659375,
+      "bmm-linear": 2695.377458333333,
+      "sdpa-causal-t128-d64": 2003.3630625,
+      "audio-transformer-step-adamw": 3187.7666249999997,
+      "spectral-vocoder-step-adamw": 1820.0676875
+    },
+    "pt": {
+      "spectrum-medium": {
+        "eager_us": 3494.982328125,
+        "inductor_us": 895.432703125
+      },
+      "spectrum-large": {
+        "eager_us": 15913.93865625,
+        "inductor_us": 5571.42390625
+      },
+      "wave-multichannel": {
+        "eager_us": 1074.378875,
+        "inductor_us": 754.906875
+      },
+      "wave-long": {
+        "eager_us": 1042.4656875,
+        "inductor_us": 733.6139375
+      },
+      "norm-layernorm-256": {
+        "eager_us": 688.383796875,
+        "inductor_us": 520.27290625
+      },
+      "norm-rmsnorm-512": {
+        "eager_us": 1509.844703125,
+        "inductor_us": 438.596484375
+      },
+      "softmax-256": {
+        "eager_us": 1343.397,
+        "inductor_us": 1274.20725
+      },
+      "bmm-linear": {
+        "eager_us": 2864.2255416666667,
+        "inductor_us": 2973.306958333333
+      },
+      "sdpa-causal-t128-d64": {
+        "eager_us": 2692.1481875,
+        "inductor_us": 2680.4501875
+      },
+      "audio-transformer-step-adamw": {
+        "eager_us": 3712.144,
+        "fused_eager_us": 3312.2415625,
+        "inductor_us": 2891.97075
+      },
+      "spectral-vocoder-step-adamw": {
+        "eager_us": 3284.47275,
+        "fused_eager_us": 3101.821,
+        "inductor_us": 2803.7015625
+      }
+    }
+  },
+  {
+    "fa": {
+      "spectrum-medium": 219.84290625,
+      "spectrum-large": 726.89084375,
+      "wave-multichannel": 444.51703125,
+      "wave-long": 458.35474999999997,
+      "norm-layernorm-256": 394.384796875,
+      "norm-rmsnorm-512": 247.818234375,
+      "softmax-256": 1140.915875,
+      "bmm-linear": 2676.07175,
+      "sdpa-causal-t128-d64": 1959.1539375,
+      "audio-transformer-step-adamw": 3181.9529375,
+      "spectral-vocoder-step-adamw": 1830.4404375
+    },
+    "pt": {
+      "spectrum-medium": {
+        "eager_us": 3472.184671875,
+        "inductor_us": 902.347578125
+      },
+      "spectrum-large": {
+        "eager_us": 16236.6308125,
+        "inductor_us": 5288.57325
+      },
+      "wave-multichannel": {
+        "eager_us": 1523.835625,
+        "inductor_us": 750.9735
+      },
+      "wave-long": {
+        "eager_us": 1019.5358125,
+        "inductor_us": 744.794875
+      },
+      "norm-layernorm-256": {
+        "eager_us": 1006.044265625,
+        "inductor_us": 657.009484375
+      },
+      "norm-rmsnorm-512": {
+        "eager_us": 2093.525703125,
+        "inductor_us": 553.20959375
+      },
+      "softmax-256": {
+        "eager_us": 1882.9453125,
+        "inductor_us": 1803.3885625
+      },
+      "bmm-linear": {
+        "eager_us": 4616.634708333333,
+        "inductor_us": 5049.332208333333
+      },
+      "sdpa-causal-t128-d64": {
+        "eager_us": 4455.1528125,
+        "inductor_us": 4698.0861875
+      },
+      "audio-transformer-step-adamw": {
+        "eager_us": 5061.707375,
+        "fused_eager_us": 4895.9683125,
+        "inductor_us": 4205.745375
+      },
+      "spectral-vocoder-step-adamw": {
+        "eager_us": 4824.258875,
+        "fused_eager_us": 5033.303375,
+        "inductor_us": 3755.034125
+      }
+    }
+  }
+]

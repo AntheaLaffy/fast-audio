@@ -128,7 +128,7 @@ colab ssh -s fa-gpu -- 'cp -r /content/fast-audio/benchmarks/results/<run-id> /c
 colab stop -s fa-gpu
 ```
 
-> **`colab ssh` vs. `colab exec` operational note:** After running `colab drivemount -s <name>`, always prefer `colab ssh -s <name> -- '<cmd>'` (along with `colab upload` / `colab download`) for automation. `colab drivemount` spawns an auxiliary Jupyter kernel session for OAuth credential propagation, whereas `colab ssh` tunnels directly over `/colab/ssh` using `~/.ssh/id_ed25519.pub` and returns deterministic command exit codes without `jupyter_kernel_client`'s 10-second WebSocket handshake timeout.
+> **`colab ssh` vs. `colab exec` & unattended transfer note:** In interactive sessions with `colab drivemount -s <name>`, prefer `colab ssh -s <name> -- '<cmd>'` for automation (`colab drivemount` spawns a Jupyter kernel OAuth flow that requires a TTY `Enter` press). For unattended/agent execution, bypass `colab drivemount` completely and transfer lightweight `fa-source.tar.gz` / `fa-vendor.tar.gz` directly via `colab upload` and bundled artifacts via `colab download` (with `NotificationTimeoutSeconds` timeouts), terminating every session immediately via `colab stop -s <name>`. When running `compute-sanitizer` (`memcheck`/`racecheck`/`synccheck`) on Rust CUDA test binaries that capture CUDA Graphs across multiple tests, pass `--test-threads=1` so concurrent test teardown does not collide with active stream-capture instrumentation.
 
 ---
 
@@ -180,3 +180,16 @@ When running CPU workloads on Colab, **always provision a CPU runtime (`colab ne
 | `tools/build_pointwise.py` & `tools/build_training.py` | Frozen `sm_86` protocols specify `"cuda_arch": "86"`, `"cuda_host_cxx": "g++-13"`, and `--offline`. | Pass `--vendor-dir /content/fa-vendor` and `--producer-manifest`; use stratum-matched `cuda_arch` (`89` on L4) for cloud GPU campaigns while keeping `sm_86` historical reports immutable. |
 | `nsys` (`training_benchmark.py` / `pointwise_benchmark.py`) | `/usr/local/bin/nsys` (`2025.3.1.0`) is preinstalled on `PATH` and supports `--sample=none --cpuctxsw=none`. | Copy `.nsys-rep` / SQLite exports to `/content/drive/MyDrive/fast-audio-colab/results/` before `colab stop`. |
 | `gprofng` / `perf` | `/usr/bin/gprofng` is preinstalled; `perf` is absent. | `training_benchmark.py` automatically falls back to `gprofng` on CPU runs. |
+
+---
+
+## Host-mock pre-GPU verification and batched C1/C2/C3 GPU cadence
+
+To conserve Colab Compute Units without sacrificing verification depth (adopted from [modelos-reference-study-v1.md](modelos-reference-study-v1.md#5-pillar-4--engineering-discipline-host-mock-zero-gpu-testing-and-receipt-ledger)):
+
+- **Host-mock pre-GPU testing:** Place arena backings, stream submission, CUDA Graph capture/invalidation, and checkpoint I/O orchestration behind minimal internal traits backed by deterministic host mocks and fault injectors (OOM on Nth allocation, capture invalidation, delayed/failed completion). Validate state machines, buffer donation rollback, bucket switching, and rematerialization locally (`cargo test` + Miri) before renting a GPU session.
+- **Batched `C1`/`C2`/`C3` verification cadence:**
+  1. **Per-commit (local / `fa-cpu`):** Focused host/mock tests, `fmt`/`clippy`, Miri (`0 UB`), and portable CPU / MKL / oneDNN tests — **0 GPU CU burn**.
+  2. **`C1` (batched `fa-gpu --gpu L4`):** After a coherent ticket or sub-ticket batch lands on a clean tree, run one focused `L4` session for `--features cuda,cudnn` tests, `compute-sanitizer` (`memcheck`/`racecheck`/`synccheck`), and PyTorch `2.14.1` numerical parity, then `colab stop`.
+  3. **`C2` (bounded A/B bottleneck screening on `L4`/`A100`):** Run the smallest discriminating operator or model workload against the preceding frozen anchor and paired PyTorch modes within a hard session time cap; archive receipts to Drive immediately and `colab stop`.
+  4. **`C3` (stratum promotion / milestone freeze):** Multi-stratum (`T4`/`L4`/`A100`/`G4`) confirmation for ticket closure and Phase D full-model proofs.

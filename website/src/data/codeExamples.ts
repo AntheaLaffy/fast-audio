@@ -1,23 +1,21 @@
+import { words, type Words } from './i18n';
+
 export interface CodeExample {
   id: string;
-  tabEn: string;
-  tabZh: string;
   filename: string;
-  taglineEn: string;
-  taglineZh: string;
-  badges: string[];
+  title: Words;
+  description: Words;
+  symbols: string[];
   code: string;
 }
 
 export const CODE_EXAMPLES: CodeExample[] = [
   {
     id: 'first-tensor',
-    tabEn: 'First tensor',
-    tabZh: '第一个张量',
     filename: 'main.rs',
-    taglineEn: 'Multiply two tensors on the portable CPU backend and check both output samples.',
-    taglineZh: '在普通 CPU 上运行张量乘法，并检查两个输出值。',
-    badges: ['Portable CPU'],
+    title: words("Matrix multiplication", "张量乘法", "テンソルの行列積"),
+    description: words("Multiply two tensors on the portable CPU backend and check both output values.", "用通用 CPU 后端完成两个张量的矩阵乘法，并检查两个输出值。", "標準 CPU バックエンドで二つのテンソルを掛け、出力の二つの値を確認します。"),
+    symbols: ["Tensor", "cpu::Cpu", "Tensor::from_vec", "Tensor::zeros", "cpu::Cpu::matmul"],
     code: `use fast_audio::{Tensor, cpu::Cpu};
 
 fn main() -> Result<(), fast_audio::Error> {
@@ -32,14 +30,10 @@ fn main() -> Result<(), fast_audio::Error> {
   },
   {
     id: 'fusion-tape',
-    tabEn: 'Training tape',
-    tabZh: '训练 Tape',
     filename: 'training_step.rs',
-    taglineEn:
-      'Prepare a waveform training graph once, then reuse its tape for each SGD step on the portable CPU.',
-    taglineZh:
-      '在普通 CPU 上构建波形训练图，然后在每个 SGD 步骤中复用同一份 Tape。',
-    badges: ['Portable CPU', 'Strict FP32'],
+    title: words("Training tape", "训练执行带", "学習テープ"),
+    description: words("Build a waveform training graph and reuse its CPU tape for a hundred SGD steps.", "构建波形训练图，复用 CPU 执行带完成一百步 SGD 更新。", "波形の学習グラフを構築し、CPU テープを再利用して SGD を 100 ステップ実行します。"),
+    symbols: ["autograd::Builder", "autograd::Binding", "cpu::Tape", "Shared", "cpu::Tape::step_scalar"],
     code: `use fast_audio::{
     BinaryOp, ReduceOp, Result, Shared, Tensor, UnaryOp,
     autograd::{Binding, Builder},
@@ -81,14 +75,10 @@ pub fn train_waveform_block() -> Result<()> {
   },
   {
     id: 'cuda-graph',
-    tabEn: 'CUDA Graph + NVRTC',
-    tabZh: 'CUDA Graph 重放',
     filename: 'cuda_captured.rs',
-    taglineEn:
-      'Compile fused strict-FP32 PTX via NVRTC before capture, record the entire training step into a guarded CUDA Graph, and replay with zero host allocations.',
-    taglineZh:
-      '在捕获前经 NVRTC 编译严格 FP32 融合核，将整步训练直接录制进受版本号/指针保护的 CUDA Graph，热路径零分配重放。',
-    badges: ['12/12 Sweep vs PyTorch', 'SHA-256 Bit-Exact', 'compute-sanitizer 0 err'],
+    title: words("CUDA Graph replay", "CUDA Graph 重放", "CUDA Graph の再生"),
+    description: words("Capture an SGD update on an NVIDIA GPU and replay the captured step.", "在 NVIDIA GPU 上捕获 SGD 更新，并重放该训练步骤。", "NVIDIA GPU で SGD 更新を記録し、その学習ステップを再生します。"),
+    symbols: [],
     code: `use fast_audio::{
     Result, Shared, Tensor,
     autograd::{Binding, Program, Value},
@@ -121,14 +111,10 @@ pub fn run_captured_cuda_step(
   },
   {
     id: 'spectral-diff',
-    tabEn: 'Differentiable STFT',
-    tabZh: '可微频谱 STFT',
     filename: 'examples/spectral-train.rs',
-    taglineEn:
-      'End-to-end differentiable centered STFT → complex mask → NOLA-verified inverse STFT with zero-atomic GPU backward kernels and automatic tail fusion.',
-    taglineZh:
-      '端到端可微居中 STFT → 复数频谱掩码 → NOLA 校验逆 STFT，GPU 反向零原子操作，前后逐元素/损失尾部自动融合。',
-    badges: ['In Workspace (v1)', 'Zero-Atomic GPU', 'NOLA FP64 Checked'],
+    title: words("Differentiable STFT", "可微 STFT", "微分可能な STFT"),
+    description: words("Construct a training graph that masks a spectrum and reconstructs its waveform.", "构建训练图，对频谱应用掩码后重建波形。", "スペクトルにマスクを掛けて波形を復元する学習グラフを構築します。"),
+    symbols: ["autograd::Program", "autograd::Builder::centered_stft", "autograd::Builder::istft"],
     code: `use fast_audio::{
     BinaryOp, ReduceOp, Result, Tensor, UnaryOp,
     autograd::{Builder, Program},
@@ -163,14 +149,10 @@ pub fn build_spectral_mask_graph(
   },
   {
     id: 'views-versions',
-    tabEn: 'Strided Views & Versions',
-    tabZh: '步幅视图与版本守卫',
     filename: 'views_and_storage.rs',
-    taglineEn:
-      'Arbitrary-rank signed strides, zero-copy broadcast/slice/permute, compile-time borrow rules, and write-generation invalidation with zero overhead on inference.',
-    taglineZh:
-      '任意秩有符号步幅、零拷贝切片/转置/广播，结合编译期借用检查与运行时写版本号失效保护，对普通推理张量零元数据开销。',
-    badges: ['Miri 0 UB', 'Injectivity Proof', 'Zero Copy'],
+    title: words("Strided views", "张量视图", "ストライド付きビュー"),
+    description: words("Create a strided layout and check how storage updates affect tracked views.", "创建带步幅的布局，观察存储更新对跟踪视图的影响。", "ストライド付きのレイアウトを作成し、ストレージの更新がビューに与える影響を調べます。"),
+    symbols: ["Layout", "Tracked", "Tensor::view"],
     code: `use fast_audio::{Layout, Result, Tensor, Tracked};
 
 pub fn checked_strided_views() -> Result<()> {

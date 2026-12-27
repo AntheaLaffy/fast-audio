@@ -145,7 +145,7 @@ evolving training trajectory at the original `2e-5` gates. These development che
 preceded the frozen campaign below; their losslessly compressed exports and the older
 CUDA preflight log remain in the result boundary.
 
-The [independent assessment](../benchmarks/results/2026-10-19-matmul-assessment.json)
+The independent assessment (historical raw artifact removed 2026-12-22)
 verifies producer `b786aaf`, following declaration `a64faf9`, on 2026-10-20:
 
 | Platform | Rust tests per debug/release build | Doctests per build | Python checks | Export records checked against Torch |
@@ -170,7 +170,7 @@ change it or promise universal agreement.
 
 All three 138-file source archives match the committed producer. Exact compressed
 test executables, command logs, launch receipts and lossless native export archives
-pass the independent audit. The [process observation](../benchmarks/results/2026-10-20-matmul-process-state.json)
+pass the independent audit. The process observation (historical raw artifact removed 2026-12-22)
 confirms every recorded collector/command handle is absent. Sources and executables
 are recoverable; no isolated archive rebuild or exact memory peak is claimed.
 

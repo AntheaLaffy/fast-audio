@@ -211,30 +211,36 @@ fn run_verify_cpu(dir: &str) {
 fn run_bench_cuda(fixture_dir: Option<&str>) {
     let cuda = Cuda::with_precision(0, PrecisionPolicy::Bf16Mixed).unwrap();
     let mut results = Vec::new();
-    let mut record =
-        |name: &str, warmup: usize, iters: usize, f: &mut dyn FnMut() -> fast_audio::Result<()>| {
-            let first = cuda.measure(1, &mut *f).unwrap();
-            for _ in 0..warmup {
-                f().unwrap();
-            }
-            let timing = cuda.measure(iters, &mut *f).unwrap();
-            let mut wall_samples = Vec::with_capacity(100);
-            let mut device_samples = Vec::with_capacity(100);
-            for _ in 0..100 {
-                let sample = cuda.measure(1, &mut *f).unwrap();
-                wall_samples.push(sample.wall_us);
-                device_samples.push(sample.device_us);
-            }
-            results.push(serde_json::json!({
-                "name": name,
-                "device_us": timing.device_us,
-                "wall_us": timing.wall_us,
-                "first_device_us": first.device_us,
-                "first_wall_us": first.wall_us,
-                "device_samples_us": device_samples,
-                "wall_samples_us": wall_samples,
-            }));
-        };
+    let mut record = |name: &str,
+                      warmup: usize,
+                      iters: usize,
+                      bytes_moved: u64,
+                      flops: u64,
+                      f: &mut dyn FnMut() -> fast_audio::Result<()>| {
+        let first = cuda.measure(1, &mut *f).unwrap();
+        for _ in 0..warmup {
+            f().unwrap();
+        }
+        let timing = cuda.measure(iters, &mut *f).unwrap();
+        let mut wall_samples = Vec::with_capacity(100);
+        let mut device_samples = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let sample = cuda.measure(1, &mut *f).unwrap();
+            wall_samples.push(sample.wall_us);
+            device_samples.push(sample.device_us);
+        }
+        results.push(serde_json::json!({
+            "name": name,
+            "device_us": timing.device_us,
+            "wall_us": timing.wall_us,
+            "first_device_us": first.device_us,
+            "first_wall_us": first.wall_us,
+            "bytes_moved": bytes_moved,
+            "flops": flops,
+            "device_samples_us": device_samples,
+            "wall_samples_us": wall_samples,
+        }));
+    };
 
     // 1. BF16 Linear fwd+bwd [2048, 1024] x [1024, 1024]
     {
@@ -246,11 +252,33 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
         let mut dx = cuda.zeros_bf16([m, k]).unwrap();
         let mut dw = cuda.zeros([n, k]).unwrap();
         let lin = Bf16LinearPlan::new(&cuda, m, k, n).unwrap();
-        record("bf16-linear-2048x1024-fwd-bwd", 10, 50, &mut || {
-            lin.forward(&x, &w, &mut y)?;
-            lin.backward_input(&dy, &w, &mut dx, GradientMode::Overwrite)?;
+        // Wake GPU out of idle P8/P2 clocks (~30 ms active compute) before timing case #1.
+        let t_wake = Instant::now();
+        while t_wake.elapsed().as_millis() < 30 {
+            lin.forward(&x, &w, &mut y).unwrap();
+            lin.backward_input(&dy, &w, &mut dx, GradientMode::Overwrite)
+                .unwrap();
             lin.backward_weight_f32(&dy, &x, &mut dw, GradientMode::Overwrite)
-        });
+                .unwrap();
+            cuda.synchronize().unwrap();
+        }
+        let flops = 6u64 * (m as u64) * (k as u64) * (n as u64);
+        let bytes = ((m * k + n * k + m * n) * 2
+            + (m * n + n * k + m * k) * 2
+            + (m * n + m * k) * 2
+            + (n * k) * 4) as u64;
+        record(
+            "bf16-linear-2048x1024-fwd-bwd",
+            10,
+            50,
+            bytes,
+            flops,
+            &mut || {
+                lin.forward(&x, &w, &mut y)?;
+                lin.backward_input(&dy, &w, &mut dx, GradientMode::Overwrite)?;
+                lin.backward_weight_f32(&dy, &x, &mut dw, GradientMode::Overwrite)
+            },
+        );
     }
 
     // 2. BF16 FlashAttention-2 Tensor Core (D=64 T=512, D=64 T=1024, GQA D=64 T=2048, D=128 T=1024)
@@ -270,10 +298,19 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
         let mut dk = cuda.zeros_bf16([b, hkv, t, d]).unwrap();
         let mut dv = cuda.zeros_bf16([b, hkv, t, d]).unwrap();
         let mut plan = Bf16SdpaPlan::new(&cuda, spec).unwrap();
+        let mut infer_plan = Bf16SdpaPlan::new_inference(&cuda, spec).unwrap();
+        let causal_div = if causal { 2u64 } else { 1u64 };
+        let fwd_flops =
+            4u64 * (b as u64) * (hq as u64) * (t as u64) * (t as u64) * (d as u64) / causal_div;
+        let fwd_bytes = ((2 * b * hq * t * d + 2 * b * hkv * t * d) * 2) as u64;
+        let fb_flops = fwd_flops * 7 / 2;
+        let fb_bytes = ((5 * b * hq * t * d + 4 * b * hkv * t * d) * 2) as u64;
         let fwd_name = format!("{name}-fwd");
-        record(&fwd_name, 5, 30, &mut || plan.forward(&q, &k, &v, &mut o));
+        record(&fwd_name, 5, 30, fwd_bytes, fwd_flops, &mut || {
+            infer_plan.forward_infer(&q, &k, &v, &mut o)
+        });
         let fb_name = format!("{name}-fwd-bwd");
-        record(&fb_name, 5, 25, &mut || {
+        record(&fb_name, 5, 25, fb_bytes, fb_flops, &mut || {
             plan.forward(&q, &k, &v, &mut o)?;
             plan.backward(
                 &q,
@@ -302,19 +339,28 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
         let mut dx = cuda.zeros_bf16([rows, cols]).unwrap();
         let mut dw = cuda.zeros([cols]).unwrap();
         let mut norm = Bf16NormPlan::new(&cuda, rows, cols, 1e-5).unwrap();
-        record("bf16-rmsnorm-2048x1024-fwd-bwd", 10, 50, &mut || {
-            norm.residual_rmsnorm_forward(&a, &b, Some(&w), &mut res, &mut y, Some(&mut inv))?;
-            norm.rmsnorm_backward(
-                &res,
-                Some(&w),
-                Some(&inv),
-                &dy,
-                &mut dx,
-                Some(&mut dw),
-                GradientMode::Overwrite,
-                GradientMode::Overwrite,
-            )
-        });
+        // Fwd reads a,b,w writes res,y,inv; bwd reads res,w,inv,dy writes dx,dw.
+        let bytes = ((7 * rows * cols + 2 * cols) * 2 + (2 * rows + cols) * 4) as u64;
+        record(
+            "bf16-rmsnorm-2048x1024-fwd-bwd",
+            10,
+            50,
+            bytes,
+            0,
+            &mut || {
+                norm.residual_rmsnorm_forward(&a, &b, Some(&w), &mut res, &mut y, Some(&mut inv))?;
+                norm.rmsnorm_backward(
+                    &res,
+                    Some(&w),
+                    Some(&inv),
+                    &dy,
+                    &mut dx,
+                    Some(&mut dw),
+                    GradientMode::Overwrite,
+                    GradientMode::Overwrite,
+                )
+            },
+        );
     }
 
     // 4. BF16 SwiGLU fwd+bwd [2048, 1536]
@@ -325,10 +371,19 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
         let dout = cuda.zeros_bf16([rows, h]).unwrap();
         let mut dgu = cuda.zeros_bf16([rows, 2 * h]).unwrap();
         let sw = Bf16SwiGluPlan::new(&cuda, rows, h).unwrap();
-        record("bf16-swiglu-2048x1536-fwd-bwd", 10, 50, &mut || {
-            sw.forward(&gu, &mut out)?;
-            sw.backward(&gu, &dout, &mut dgu)
-        });
+        // Fwd: read 2H, write H; Bwd: read 2H+H, write 2H => 8*rows*h BF16 elements.
+        let bytes = (8 * rows * h * 2) as u64;
+        record(
+            "bf16-swiglu-2048x1536-fwd-bwd",
+            10,
+            50,
+            bytes,
+            0,
+            &mut || {
+                sw.forward(&gu, &mut out)?;
+                sw.backward(&gu, &dout, &mut dgu)
+            },
+        );
     }
 
     // 5. BF16 RoPE fwd+bwd [4, 8, 1024, 64]
@@ -339,7 +394,9 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
         let x = cuda.zeros_bf16(dims).unwrap();
         let mut y = cuda.zeros_bf16(dims).unwrap();
         let mut dx = cuda.zeros_bf16(dims).unwrap();
-        record("bf16-rope-t1024-d64-fwd-bwd", 10, 50, &mut || {
+        let elems = dims.iter().product::<usize>();
+        let bytes = (4 * elems * 2) as u64;
+        record("bf16-rope-t1024-d64-fwd-bwd", 10, 50, bytes, 0, &mut || {
             rope.forward(&x, &mut y)?;
             rope.backward(&y, &mut dx, GradientMode::Overwrite)
         });
@@ -358,9 +415,16 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
             .unwrap();
         let mut loss = cuda.zeros([]).unwrap();
         let mut grad = cuda.zeros_bf16([2048, 4096]).unwrap();
-        record("bf16-cross-entropy-2048x4096-fwd-bwd", 10, 50, &mut || {
-            ce.forward_backward(&logits, &targets, 1.0, &mut loss, &mut grad)
-        });
+        // Single-pass reads logits once (BF16) and writes dlogits once (BF16).
+        let bytes = (2 * 2048 * 4096 * 2) as u64;
+        record(
+            "bf16-cross-entropy-2048x4096-fwd-bwd",
+            10,
+            50,
+            bytes,
+            0,
+            &mut || ce.forward_backward(&logits, &targets, 1.0, &mut loss, &mut grad),
+        );
     }
 
     // 7. Flagship 6-Layer GQA Causal Audio Transformer (B=4, T=512, D=512, H=8/Hkv=2, FFN=1536, V=4096)
@@ -404,8 +468,10 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
             weight_decay: 0.01,
             max_grad_norm: Some(1.0),
         };
+        let prep_start = Instant::now();
         let mut trainer =
             Bf16AudioTransformerTrainer::new(&cuda, cfg, &weights, optim_cfg).unwrap();
+        let prep_wall_us = prep_start.elapsed().as_secs_f64() * 1e6;
         let in_idx = IndexTensor::from_vec(
             [cfg.batch, cfg.seq_len],
             (0..cfg.tokens())
@@ -427,10 +493,46 @@ fn run_bench_cuda(fixture_dir: Option<&str>) {
         let capture_start = Instant::now();
         trainer.capture_step_graph().unwrap();
         let capture_wall_us = capture_start.elapsed().as_secs_f64() * 1e6;
-        record("bf16-audio-transformer-6layer-adamw", 5, 30, &mut || {
-            trainer.step_captured()
+        // Analytical GEMM+Attention FLOPs for fwd+bwd (6 * N_tokens * N_linear_params + attn).
+        let bt = cfg.tokens() as u64;
+        let d = cfg.d_model as u64;
+        let qkv_d = cfg.qkv_dim() as u64;
+        let ffn = cfg.ffn_hidden as u64;
+        let layer_lin_params = d * qkv_d + d * d + d * (2 * ffn) + ffn * d;
+        let total_lin_params =
+            (cfg.num_layers as u64) * layer_lin_params + d * (cfg.vocab_size as u64);
+        let attn_flops = (cfg.num_layers as u64)
+            * (7u64
+                * (cfg.batch as u64)
+                * (cfg.num_heads as u64)
+                * (cfg.seq_len as u64)
+                * (cfg.seq_len as u64)
+                * (cfg.head_dim() as u64));
+        let step_flops = 6u64 * bt * total_lin_params + attn_flops;
+        let res = trainer.resources();
+        record(
+            "bf16-audio-transformer-6layer-adamw",
+            5,
+            30,
+            0,
+            step_flops,
+            &mut || trainer.step_captured(),
+        );
+        let entry = results.last_mut().unwrap();
+        entry["prep_wall_us"] = serde_json::json!(prep_wall_us);
+        entry["capture_wall_us"] = serde_json::json!(capture_wall_us);
+        entry["resources"] = serde_json::json!({
+            "master_weights_bytes": res.master_weights_bytes,
+            "mirror_weights_bytes": res.mirror_weights_bytes,
+            "weights_bytes": res.weights_bytes(),
+            "gradient_bytes": res.gradient_bytes,
+            "optimizer_state_bytes": res.optimizer_state_bytes,
+            "saved_activations_bytes": res.saved_activations_bytes,
+            "arena_scratch_bytes": res.arena_scratch_bytes,
+            "plan_workspace_bytes": res.plan_workspace_bytes,
+            "vendor_workspace_bytes": res.vendor_workspace_bytes,
+            "total_device_bytes": res.total_device_bytes(),
         });
-        results.last_mut().unwrap()["capture_wall_us"] = serde_json::json!(capture_wall_us);
     }
 
     println!("{}", serde_json::to_string_pretty(&results).unwrap());
@@ -775,11 +877,80 @@ fn run_verify_cuda(dir: &str) {
     }
 }
 
+#[cfg(feature = "cuda")]
+fn run_trace_cuda(iters: usize) {
+    let cuda = Cuda::with_precision(0, PrecisionPolicy::Bf16Mixed).unwrap();
+    let cfg = Bf16AudioTransformerConfig {
+        batch: 4,
+        seq_len: 512,
+        vocab_size: 4096,
+        d_model: 512,
+        num_heads: 8,
+        num_kv_heads: 2,
+        ffn_hidden: 1536,
+        num_layers: 6,
+        rope_base: 10_000.0,
+        rms_eps: 1e-5,
+        ignore_index: None,
+    };
+    let shapes = Bf16AudioTransformerTrainer::parameter_shapes(&cfg).unwrap();
+    let weights: Vec<Tensor> = shapes
+        .iter()
+        .enumerate()
+        .map(|(idx, s)| {
+            let data: Vec<f32> = if s.dims().len() == 1 {
+                vec![1.0; s.len()]
+            } else {
+                (0..s.len())
+                    .map(|i| (((i + idx * 97) as f32 * 0.13).sin()) * 0.02)
+                    .collect()
+            };
+            Tensor::from_vec(s.dims(), data).unwrap()
+        })
+        .collect();
+    let optim_cfg = AdamWConfig {
+        lr: 1e-3,
+        beta1: 0.9,
+        beta2: 0.95,
+        eps: 1e-8,
+        weight_decay: 0.01,
+        max_grad_norm: Some(1.0),
+    };
+    let mut trainer = Bf16AudioTransformerTrainer::new(&cuda, cfg, &weights, optim_cfg).unwrap();
+    let in_idx = IndexTensor::from_vec(
+        [cfg.batch, cfg.seq_len],
+        (0..cfg.tokens())
+            .map(|i| ((i * 19) % cfg.vocab_size) as i64)
+            .collect(),
+    )
+    .unwrap();
+    let tgt_idx = IndexTensor::from_vec(
+        [cfg.tokens()],
+        (0..cfg.tokens())
+            .map(|i| (((i + 1) * 19) % cfg.vocab_size) as i64)
+            .collect(),
+    )
+    .unwrap();
+    trainer.set_batch(&in_idx, &tgt_idx).unwrap();
+    trainer.enqueue_step().unwrap();
+    cuda.synchronize().unwrap();
+    trainer.capture_step_graph().unwrap();
+    // Warmed captured replay window for nsys kernel/API attribution (0 hot allocations expected).
+    for _ in 0..3 {
+        trainer.step_captured().unwrap();
+    }
+    cuda.synchronize().unwrap();
+    for _ in 0..iters {
+        trainer.step_captured().unwrap();
+    }
+    cuda.synchronize().unwrap();
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         eprintln!(
-            "usage: audio-bf16-bench <bench-cpu|bench-cuda [fixture-dir]|bench-cuda-fallback|verify-cpu <dir>|verify-cuda <dir>>"
+            "usage: audio-bf16-bench <bench-cpu|bench-cuda [fixture-dir]|bench-cuda-fallback|trace-cuda [iters]|verify-cpu <dir>|verify-cuda <dir>>"
         );
         std::process::exit(1);
     }
@@ -790,6 +961,8 @@ fn main() {
         "bench-cuda" => run_bench_cuda(args.get(2).map(String::as_str)),
         #[cfg(feature = "cuda")]
         "bench-cuda-fallback" => run_bench_cuda_fallback(),
+        #[cfg(feature = "cuda")]
+        "trace-cuda" => run_trace_cuda(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20)),
         #[cfg(feature = "cuda")]
         "verify-cuda" => run_verify_cuda(&args[2]),
         other => {

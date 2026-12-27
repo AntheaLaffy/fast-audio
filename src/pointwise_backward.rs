@@ -331,7 +331,7 @@ impl Geometry {
     fn select_kernel<const OP: i32, const ARITY: i32, const SIDE: i32>(&self) -> CpuKernel {
         match self.contraction.strategy() {
             ReduceStrategy::Empty | ReduceStrategy::EmptyReduction => Self::empty,
-            ReduceStrategy::Copy if self.destination.shape().len() < 16 => {
+            ReduceStrategy::Copy if self.destination.shape().len() < 8 => {
                 Self::copy_scalar::<OP, ARITY, SIDE>
             }
             ReduceStrategy::Copy => Self::copy_rows::<OP, ARITY, SIDE>,
@@ -380,6 +380,44 @@ impl Geometry {
         let strides = g.groups.last().map_or([0; 3], |a| a.reads);
         let output_stride = g.groups.last().map_or(0, |a| a.output);
         let rows = g.destination.shape().len() / inner;
+        if ARITY == 1
+            && inner >= 8
+            && output_stride == 1
+            && strides[0] == 1
+            && (OP == 0 || strides[1] == 1)
+            && crate::simd_math::avx2_available()
+        {
+            let Formula::Unary(op) = g.formula else {
+                unreachable!();
+            };
+            let accumulate = mode == GradientMode::Accumulate;
+            if rows == 1 {
+                let dy_row = &data[0][g.origins[0] as usize..g.origins[0] as usize + inner];
+                let x_row = if OP == 0 {
+                    &[][..]
+                } else {
+                    &data[1][g.origins[1] as usize..g.origins[1] as usize + inner]
+                };
+                let out_row =
+                    &mut destination[g.origins[3] as usize..g.origins[3] as usize + inner];
+                crate::simd_math::unary_bwd_contiguous_avx2(op, x_row, dy_row, out_row, accumulate);
+            } else {
+                for row in 0..rows {
+                    let (base, target) = g.group_offsets(row * inner);
+                    let dy_row = &data[0][base[0] as usize..base[0] as usize + inner];
+                    let x_row = if OP == 0 {
+                        &[][..]
+                    } else {
+                        &data[1][base[1] as usize..base[1] as usize + inner]
+                    };
+                    let out_row = &mut destination[target..target + inner];
+                    crate::simd_math::unary_bwd_contiguous_avx2(
+                        op, x_row, dy_row, out_row, accumulate,
+                    );
+                }
+            }
+            return;
+        }
         #[cfg(feature = "mkl")]
         if ARITY == 1
             && matches!(OP, 5 | 8 | 9 | 10 | 11)

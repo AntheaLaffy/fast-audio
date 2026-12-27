@@ -169,14 +169,14 @@ they are not admitted as a partial performance characterization. No formal conte
 profile or comparison summary was collected. No case, mode, threshold or stopping rule
 was weakened, and no eager fallback or replacement performance run was used.
 
-The [failure audit](../benchmarks/results/2026-10-19-pointwise-v1-failure-audit.json)
-and [audit runner](../benchmarks/results/2026-10-19-pointwise-v1-failure-audit.py) verify
+The failure audit (historical raw artifact removed 2026-12-22)
+and audit runner (historical raw artifact removed 2026-12-22) verify
 both exact compressed executables, 114-file archives against the committed producer,
 build receipts and all worker log hashes. Original failed receipts remain at
-[Intel](../benchmarks/results/2026-10-18-pointwise-intel-harness/comparison.json) and
-[NVIDIA](../benchmarks/results/2026-10-18-pointwise-nvidia-harness/comparison.json).
+Intel (historical raw artifact removed 2026-12-22) and
+NVIDIA (historical raw artifact removed 2026-12-22).
 The Intel build's literal requested `HEAD` label is preserved; its separate
-[resolution receipt](../benchmarks/results/2026-10-18-pointwise-intel-build/producer-resolution.json)
+resolution receipt (historical raw artifact removed 2026-12-22)
 proves the same committed source bytes. Raw arrays remain on the collecting hosts,
 and isolated rebuilding is not claimed.
 

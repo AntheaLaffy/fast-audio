@@ -2,6 +2,11 @@
 //! Calls enqueue work; `synchronize` and downloads report asynchronous execution errors.
 mod adjoint;
 pub use adjoint::ViewBackward;
+mod aux;
+pub use aux::{
+    DeviceBoolTensor, DeviceBoolView, DeviceBoolViewMut, DeviceComplex64Tensor,
+    DeviceComplex64View, DeviceComplex64ViewMut, DeviceU32Tensor, DeviceU32View, DeviceU32ViewMut,
+};
 mod audio_ops;
 pub use audio_ops::{
     CrossEntropyBackward, CrossEntropyPlan, DropoutBackward, DropoutPlan, EmbeddingBackward,
@@ -11,8 +16,21 @@ mod mixed;
 pub use mixed::{
     Bf16AudioTransformerConfig, Bf16AudioTransformerTrainer, Bf16CrossEntropyPlan, Bf16DropoutPlan,
     Bf16EmbeddingPlan, Bf16LinearPlan, Bf16MasterAdamW, Bf16NormPlan, Bf16RopePlan, Bf16SdpaPlan,
-    Bf16SdpaStrides, Bf16SoftmaxPlan, Bf16SwiGluPlan, CudaGradScaler, DeviceBf16Tensor,
-    DeviceIndexTensor, Tf32MatmulPlan,
+    Bf16SdpaStrides, Bf16SoftmaxPlan, Bf16SwiGluPlan, Bf16TrainerResources, CudaGradScaler,
+    CudaGradScaler as GradScaler, DeviceBf16Tensor, DeviceF16Tensor, DeviceIndexTensor,
+    DeviceTypedTensor, F16SdpaPlan, F16SdpaStrides, Tf32MatmulPlan,
+};
+mod cast;
+pub use cast::{CastBackward, CastPlan};
+mod complex;
+pub use complex::{
+    ComplexAbsBackward, ComplexAbsPlan, ComplexBinaryBackward, ComplexBinaryPlan,
+    ComplexConjBackward, ComplexConjPlan,
+};
+mod indexing;
+pub use indexing::{
+    GatherBackward, GatherPlan, IndexSelectBackward, IndexSelectPlan, ScatterAddBackward,
+    ScatterAddPlan, TypedEmbeddingBackward, TypedEmbeddingPlan,
 };
 mod conv;
 pub use conv::{
@@ -21,6 +39,8 @@ pub use conv::{
 };
 mod matmul;
 pub use matmul::{MatmulBackward, MatmulPlan};
+mod cublaslt;
+pub use cublaslt::{CublasLtDesc, CublasLtMatmulPlan, CublasLtRoute, MatmulEpilogue};
 mod bmm;
 pub use bmm::{BatchedMatmulBackward, BatchedMatmulPlan};
 mod sdpa;
@@ -34,6 +54,8 @@ mod structural;
 pub use structural::{CatBackward, CatPlan, PadBackward, PadPlan};
 mod tape;
 pub use tape::Tape;
+mod typed_tape;
+pub use typed_tape::TypedTape;
 mod pointwise;
 pub use pointwise::{BinaryPlan, UnaryPlan};
 mod pointwise_backward;
@@ -45,11 +67,16 @@ pub use stft::{
     CenteredStftBackward, CenteredStftPlan, IstftBackward, IstftPlan, StftBackward, StftPlan,
 };
 mod views;
-pub use views::{CopyPlan, DeviceView, DeviceViewMut};
+pub use views::{
+    CopyPlan, DeviceBf16View, DeviceBf16ViewMut, DeviceF16View, DeviceF16ViewMut, DeviceTypedView,
+    DeviceTypedViewMut, DeviceView, DeviceViewMut,
+};
 #[cfg(feature = "cudnn")]
 mod conv2d;
 #[cfg(feature = "cudnn")]
 mod cudnn;
+#[cfg(feature = "cudnn")]
+mod cudnn_tc;
 #[cfg(feature = "cudnn")]
 mod graph;
 use crate::{
@@ -66,6 +93,11 @@ use cudnn::CudnnPlan;
 #[cfg(feature = "cudnn")]
 pub use cudnn::{ConvolutionPolicy, CudnnConvolutionInfo};
 #[cfg(feature = "cudnn")]
+pub use cudnn_tc::{
+    CUDNN_TC_DEFAULT_WORKSPACE_LIMIT, ConvEpilogue, ConvGraphOp, ConvLayout, CudnnTcConvDesc,
+    CudnnTcConvPlan,
+};
+#[cfg(feature = "cudnn")]
 pub use graph::Graph;
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -79,6 +111,7 @@ unsafe extern "C" {
     fn fa_cuda_create_with_precision(device: i32, policy: i32, out: *mut *mut c_void) -> i32;
     fn fa_cuda_destroy(ctx: *mut c_void);
     fn fa_cuda_name(ctx: *mut c_void, name: *mut c_char) -> i32;
+    fn fa_cuda_compute_capability(ctx: *mut c_void, major: *mut i32, minor: *mut i32) -> i32;
     fn fa_cuda_sync(ctx: *mut c_void) -> i32;
     fn fa_cuda_alloc(ctx: *mut c_void, bytes: usize, out: *mut *mut c_void) -> i32;
     fn fa_cuda_free(ctx: *mut c_void, ptr: *mut c_void);
@@ -426,14 +459,14 @@ impl Cuda {
             convolution_policy: ConvolutionPolicy::default(),
         })
     }
-    /// Create a CUDA session with an explicit precision policy (`StrictFp32`, `Tf32`, or `Bf16Mixed`).
+    /// Create a CUDA session with an explicit precision policy (`StrictFp32`, `Tf32`, `Bf16Mixed`, or `Fp16Mixed`).
     /// The strict-FP32 cuBLAS handle (`CUBLAS_PEDANTIC_MATH`) remains uncontaminated in all modes.
     pub fn with_precision(device: i32, policy: PrecisionPolicy) -> Result<Self> {
         let mut ptr = std::ptr::null_mut();
         let code = match policy {
             PrecisionPolicy::StrictFp32 => 0,
             PrecisionPolicy::Tf32 => 1,
-            PrecisionPolicy::Bf16Mixed => 2,
+            PrecisionPolicy::Bf16Mixed | PrecisionPolicy::Fp16Mixed => 2,
         };
         // SAFETY: native validates device and policy code and writes one owned context handle.
         check(unsafe { fa_cuda_create_with_precision(device, code, &mut ptr) })?;
@@ -446,6 +479,21 @@ impl Cuda {
     }
     pub fn precision_policy(&self) -> PrecisionPolicy {
         self.precision_policy
+    }
+    /// Query the CUDA device compute capability `(major, minor)`.
+    pub fn compute_capability(&self) -> Result<(i32, i32)> {
+        let (mut major, mut minor) = (0, 0);
+        // SAFETY: live session; native writes two integers.
+        check(unsafe { fa_cuda_compute_capability(self.session.ptr(), &mut major, &mut minor) })?;
+        Ok((major, minor))
+    }
+    /// Returns true if the GPU natively supports BF16 Tensor Core MMA (`sm_80` or newer).
+    pub fn supports_bf16_tensor_cores(&self) -> bool {
+        self.compute_capability().is_ok_and(|(maj, _)| maj >= 8)
+    }
+    /// Returns true if the GPU natively supports FP16 Tensor Core MMA (`sm_70` or newer).
+    pub fn supports_fp16_tensor_cores(&self) -> bool {
+        self.compute_capability().is_ok_and(|(maj, _)| maj >= 7)
     }
     /// Create a session with immutable cuDNN convolution selection policy.
     /// GRU, cuBLAS and FFT policies are unaffected; graph convolutions inherit this.

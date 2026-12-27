@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "id": "a5-l4",
+  "run_id": "legacy-a5-l4-2026-12-21",
+  "measured_at": "2026-12-21T00:00:00Z",
+  "status": "superseded",
+  "publishable": true,
+  "commit": "unrecorded-historical",
+  "protocol_id": "legacy-a5-l4",
+  "stratum": "NVIDIA L4",
+  "boundary": "BF16 training steps",
+  "source": "benchmarks/results/2026-12-21-regression-audit/l4/phases_archive/receipt/phases/a5.json",
+  "source_sha256": "6432b2c588a8b5a4d842bfda9221502ef4be92114db146cba7506aa14feea7f3",
+  "context": {
+    "timestamp_precision": "date",
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "blocks": 3,
+    "warmup": 20,
+    "iters": 100,
+    "suite": "A5 · BF16 training",
+    "comparison_label": "PyTorch",
+    "source_retained": false,
+    "superseded_reason": "Pre-fix 2026-12-21 snapshot; fixes verified 4/4 PASS on sm_89 RTX 4090 (a5-rtx4090); Colab L4 returned HTTP 503 on 2026-12-27."
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "bf16_mlp",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 74.363,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP BF16",
+          "precision": "as-recorded",
+          "latency": 124.67800024751341,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch BF16",
+          "precision": "as-recorded",
+          "latency": 107.90199985422078,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 1557.7760000269336,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_swiglu",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1541.52,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP BF16",
+          "precision": "as-recorded",
+          "latency": 1575.1149999232439,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch BF16",
+          "precision": "as-recorded",
+          "latency": 1391.3949997004238,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 2276.2540002077003,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_transformer",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1755.467,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP BF16",
+          "precision": "as-recorded",
+          "latency": 1805.11700000352,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch BF16",
+          "precision": "as-recorded",
+          "latency": 1455.1989997926285,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 3128.541000023688,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_conv1d",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 694.757,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP BF16",
+          "precision": "as-recorded",
+          "latency": 570.6070000996988,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch BF16",
+          "precision": "as-recorded",
+          "latency": 577.0220000158588,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 1876.2149998110544,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

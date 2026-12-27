@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "id": "training-v1-cpu-reference-local",
+  "run_id": "20261222-local-reference-rerun",
+  "measured_at": "2026-12-22T08:07:39.303632Z",
+  "status": "current",
+  "publishable": false,
+  "commit": "c6c0758+worktree",
+  "protocol_id": "foundation-v1-local",
+  "stratum": "Local CPU · Cpu::Reference · 1 thread",
+  "boundary": "foundation CPU paired benchmark",
+  "source": "benchmarks/receipts/v1/training-v1-cpu-reference-local/artifacts/foundation-cpu.json",
+  "source_sha256": "e35099fb3ee044306ddcd16e631661095efe329672e4be013e96df9ca076e81a",
+  "context": {
+    "torch_version": "2.14.1+cpu",
+    "threads": 1,
+    "backend": "Cpu::Reference",
+    "warmup": "per benchmark harness",
+    "iters": "per workload",
+    "source_retained": true,
+    "note": "Local rerun. oneMKL unavailable, excluded from website publication."
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "spectrum-medium",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 260.291515625,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 3091.52053125,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 804.673328125,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "spectrum-large",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1013.76715625,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 31467.98896875,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 5278.851375,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "wave-multichannel",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 890.53015625,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 1242.63653125,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 727.5965,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "wave-long",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1177.604125,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 1503.5370625,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 782.11484375,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "norm-layernorm-256",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 443.78017187499995,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 689.350328125,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 476.525609375,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "norm-rmsnorm-512",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 370.13176562499996,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 2781.986453125,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 512.818609375,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "softmax-256",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1629.14434375,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 1696.59828125,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 1354.94534375,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bmm-linear",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 124556.05720833334,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 4556.934916666666,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "Inductor",
+          "precision": "f32",
+          "latency": 4902.490333333333,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa-causal-t128-d64",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 16611.8635,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 3539.9874375,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "audio-transformer-step-adamw",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 22925.1780625,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 4704.36125,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "spectral-vocoder-step-adamw",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 65799.22325,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "Eager",
+          "precision": "f32",
+          "latency": 3877.2001875,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

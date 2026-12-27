@@ -1,0 +1,142 @@
+{
+  "device": "cpu",
+  "torch_version": "2.14.1+cpu",
+  "gpu_name": null,
+  "results": [
+    {
+      "name": "spectrum-medium",
+      "fast_audio": {
+        "fused": true,
+        "name": "spectrum-medium",
+        "wall_us": 260.291515625
+      },
+      "pytorch": {
+        "eager_us": 3091.52053125,
+        "inductor_us": 804.673328125
+      },
+      "speedup_vs_best": 3.091431260034948
+    },
+    {
+      "name": "spectrum-large",
+      "fast_audio": {
+        "fused": true,
+        "name": "spectrum-large",
+        "wall_us": 1013.76715625
+      },
+      "pytorch": {
+        "eager_us": 31467.98896875,
+        "inductor_us": 5278.851375
+      },
+      "speedup_vs_best": 5.207163540912949
+    },
+    {
+      "name": "wave-multichannel",
+      "fast_audio": {
+        "fused": true,
+        "name": "wave-multichannel",
+        "wall_us": 890.53015625
+      },
+      "pytorch": {
+        "eager_us": 1242.63653125,
+        "inductor_us": 727.5965
+      },
+      "speedup_vs_best": 0.8170374634632144
+    },
+    {
+      "name": "wave-long",
+      "fast_audio": {
+        "fused": true,
+        "name": "wave-long",
+        "wall_us": 1177.604125
+      },
+      "pytorch": {
+        "eager_us": 1503.5370625,
+        "inductor_us": 782.11484375
+      },
+      "speedup_vs_best": 0.664157697095363
+    },
+    {
+      "name": "norm-layernorm-256",
+      "fast_audio": {
+        "name": "norm-layernorm-256",
+        "wall_us": 443.78017187499995
+      },
+      "pytorch": {
+        "eager_us": 689.350328125,
+        "inductor_us": 476.525609375
+      },
+      "speedup_vs_best": 1.073787518179662
+    },
+    {
+      "name": "norm-rmsnorm-512",
+      "fast_audio": {
+        "name": "norm-rmsnorm-512",
+        "wall_us": 370.13176562499996
+      },
+      "pytorch": {
+        "eager_us": 2781.986453125,
+        "inductor_us": 512.818609375
+      },
+      "speedup_vs_best": 1.385502831698492
+    },
+    {
+      "name": "softmax-256",
+      "fast_audio": {
+        "name": "softmax-256",
+        "wall_us": 1629.14434375
+      },
+      "pytorch": {
+        "eager_us": 1696.59828125,
+        "inductor_us": 1354.94534375
+      },
+      "speedup_vs_best": 0.8316914022677433
+    },
+    {
+      "name": "bmm-linear",
+      "fast_audio": {
+        "name": "bmm-linear",
+        "wall_us": 124556.05720833334
+      },
+      "pytorch": {
+        "eager_us": 4556.934916666666,
+        "inductor_us": 4902.490333333333
+      },
+      "speedup_vs_best": 0.036585413979865346
+    },
+    {
+      "name": "sdpa-causal-t128-d64",
+      "fast_audio": {
+        "name": "sdpa-causal-t128-d64",
+        "wall_us": 16611.8635
+      },
+      "pytorch": {
+        "eager_us": 3539.9874375
+      },
+      "speedup_vs_best": 0.21309995940551762
+    },
+    {
+      "name": "audio-transformer-step-adamw",
+      "fast_audio": {
+        "fused": true,
+        "name": "audio-transformer-step-adamw",
+        "wall_us": 22925.1780625
+      },
+      "pytorch": {
+        "eager_us": 4704.36125
+      },
+      "speedup_vs_best": 0.20520500373758002
+    },
+    {
+      "name": "spectral-vocoder-step-adamw",
+      "fast_audio": {
+        "fused": true,
+        "name": "spectral-vocoder-step-adamw",
+        "wall_us": 65799.22325
+      },
+      "pytorch": {
+        "eager_us": 3877.2001875
+      },
+      "speedup_vs_best": 0.05892471059679265
+    }
+  ]
+}

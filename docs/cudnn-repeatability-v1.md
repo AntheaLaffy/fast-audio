@@ -79,11 +79,11 @@ plan observation, not measured process/device peaks. The collection provides no
 latency or throughput acceptance. Do not use its emitted timer fields as a new
 optimization screen or treat the old mapped-access screen as passing.
 
-- [Complete correctness collection](../benchmarks/results/2026-10-17-cudnn-repeatability-nvidia/validation.json).
-- [Fixed-budget collector](../benchmarks/results/2026-10-17-cudnn-repeatability-check.py).
-- [Independent raw-output audit](../benchmarks/results/2026-10-17-cudnn-repeatability-assessment.json)
-  and [audit runner](../benchmarks/results/2026-10-17-cudnn-repeatability-audit.py).
-- [Functional source-recovery record](../benchmarks/results/2026-10-17-cudnn-repeatability-recovery.json).
+- Complete correctness collection (historical raw artifact removed 2026-12-22).
+- Fixed-budget collector (historical raw artifact removed 2026-12-22).
+- Independent raw-output audit (historical raw artifact removed 2026-12-22)
+  and audit runner (historical raw artifact removed 2026-12-22).
+- Functional source-recovery record (historical raw artifact removed 2026-12-22).
 
 The archive contains the same 85 source hashes on both hosts. All thirteen source
 archives verify. Isolated offline recovery passes 26 Intel / 35 NVIDIA release

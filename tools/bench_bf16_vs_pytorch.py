@@ -9,9 +9,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from benchmark_receipt import write_receipt
 
 
 def distribution(samples):
@@ -236,6 +238,8 @@ def run_pytorch_bf16_benchmarks(transformer_weights):
         return model.cuda()
 
     # Eager autocast BF16 + fused AdamW
+    torch.cuda.empty_cache()
+    torch.cuda.reset_peak_memory_stats()
     m_eager = model_from_fixture()
     opt_eager = torch.optim.AdamW(m_eager.parameters(), lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01, fused=True)
     def tr_eager():
@@ -246,8 +250,13 @@ def run_pytorch_bf16_benchmarks(transformer_weights):
         torch.nn.utils.clip_grad_norm_(m_eager.parameters(), 1.0)
         opt_eager.step()
     eager_us = bench_cuda_us(tr_eager, 5, 30)
+    eager_us["max_memory_allocated_bytes"] = int(torch.cuda.max_memory_allocated())
+    eager_us["max_memory_reserved_bytes"] = int(torch.cuda.max_memory_reserved())
+    del m_eager, opt_eager
 
     # torch.compile(mode="default") autocast BF16 + fused AdamW
+    torch.cuda.empty_cache()
+    torch.cuda.reset_peak_memory_stats()
     m_comp = model_from_fixture()
     m_comp_fn = torch.compile(m_comp, mode="default")
     opt_comp = torch.optim.AdamW(m_comp.parameters(), lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01, fused=True)
@@ -259,8 +268,13 @@ def run_pytorch_bf16_benchmarks(transformer_weights):
         torch.nn.utils.clip_grad_norm_(m_comp.parameters(), 1.0)
         opt_comp.step()
     compile_us = bench_cuda_us(tr_comp, 5, 30)
+    compile_us["max_memory_allocated_bytes"] = int(torch.cuda.max_memory_allocated())
+    compile_us["max_memory_reserved_bytes"] = int(torch.cuda.max_memory_reserved())
+    del m_comp, m_comp_fn, opt_comp
 
     # Explicit CUDA Graph + torch.compile (PyTorch absolute ceiling!)
+    torch.cuda.empty_cache()
+    torch.cuda.reset_peak_memory_stats()
     m_cg = model_from_fixture()
     m_cg_fn = torch.compile(m_cg, mode="default")
     opt_cg = torch.optim.AdamW(m_cg.parameters(), lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01, fused=True, capturable=True)
@@ -286,6 +300,8 @@ def run_pytorch_bf16_benchmarks(transformer_weights):
     capture_wall_us = (time.perf_counter_ns() - capture_start) / 1000
     cudagraph_us = bench_cuda_us(lambda: g.replay(), 5, 30)
     cudagraph_us["capture_wall_us"] = capture_wall_us
+    cudagraph_us["max_memory_allocated_bytes"] = int(torch.cuda.max_memory_allocated())
+    cudagraph_us["max_memory_reserved_bytes"] = int(torch.cuda.max_memory_reserved())
 
     pt["bf16-audio-transformer-6layer-adamw"] = {
         "eager_us": eager_us,
@@ -298,66 +314,116 @@ def run_pytorch_bf16_benchmarks(transformer_weights):
 
 
 def main():
-    bin_path = sys.argv[1]
-    out_json = sys.argv[2] if len(sys.argv) > 2 else "/tmp/bf16_vs_pytorch_l4.json"
+    args = sys.argv[1:]
+    blocks = 1
+    if "--blocks" in args:
+        idx = args.index("--blocks")
+        blocks = int(args[idx + 1])
+        del args[idx : idx + 2]
+    bin_path = args[0]
+    out_json = args[1] if len(args) > 1 else "/tmp/bf16_vs_pytorch_l4.json"
+
+    block_records = []
     with tempfile.TemporaryDirectory(prefix="fa-bf16-") as directory:
         transformer_weights = write_transformer_weights(Path(directory))
-        out = subprocess.check_output([bin_path, "bench-cuda", directory], text=True)
-    fa_rows = json.loads(out)
-    # Retain native samples if a compiler or graph mode aborts the comparison.
-    Path(f"{out_json}.native.json").write_text(out, encoding="utf-8")
-    pt_map = run_pytorch_bf16_benchmarks(transformer_weights)
+        for blk in range(blocks):
+            fa_first = (blk % 2) == 0
+            if fa_first:
+                out = subprocess.check_output([bin_path, "bench-cuda", directory], text=True)
+                fa_rows = json.loads(out)
+                Path(f"{out_json}.native.json").write_text(out, encoding="utf-8")
+                pt_map = run_pytorch_bf16_benchmarks(transformer_weights)
+            else:
+                pt_map = run_pytorch_bf16_benchmarks(transformer_weights)
+                out = subprocess.check_output([bin_path, "bench-cuda", directory], text=True)
+                fa_rows = json.loads(out)
+                Path(f"{out_json}.native.json").write_text(out, encoding="utf-8")
+            block_records.append({"block": blk, "order": "fa-pt" if fa_first else "pt-fa", "fa": fa_rows, "pt": pt_map})
+
+    # Aggregate median paired batch wall times across counterbalanced blocks.
+    fa_rows = block_records[-1]["fa"]
+    pt_map = block_records[-1]["pt"]
 
     summary = {
         "device": torch.cuda.get_device_name(0),
         "pytorch": torch.__version__,
         "cuda": torch.version.cuda,
+        "blocks": blocks,
         "transformer_weight_seed": 351,
-        "speedup_metric": "synchronized batch wall time per step",
+        "speedup_metric": "median paired synchronized batch wall time per step across counterbalanced blocks",
         "latency_samples": "100 serial synchronized calls after batched timing",
         "benchmarks": [],
     }
-    print(f"\n=== BF16 Tensor Core Head-to-Head on {summary['device']} (PyTorch {summary['pytorch']}) ===")
-    print(f"{'Workload':38s} | {'fast-audio':>10s} | {'PT Eager':>10s} | {'PT Best':>10s} | {'vs Eager':>8s} | {'vs Best':>8s}")
-    print("-" * 100)
+    print(f"\n=== BF16 Tensor Core Head-to-Head on {summary['device']} (PyTorch {summary['pytorch']}, {blocks} block(s)) ===")
+    print(f"{'Workload':38s} | {'fast-audio':>10s} | {'PT Eager':>10s} | {'PT Best':>10s} | {'vs Eager':>8s} | {'vs Best':>8s} | {'Roofline':>13s}")
+    print("-" * 116)
     wins_eager = 0
     wins_best = 0
-    for row in fa_rows:
+    for row_idx, row in enumerate(fa_rows):
         name = row["name"]
-        fa_us = row["device_us"]
+        fa_walls = [b["fa"][row_idx]["wall_us"] for b in block_records]
+        fa_devs = [b["fa"][row_idx]["device_us"] for b in block_records]
+        pt_eagers = [b["pt"][name]["eager_us"]["wall_us"] for b in block_records]
+        pt_bests = [
+            min(b["pt"][name].values(), key=lambda m: m["wall_us"])["wall_us"]
+            for b in block_records
+        ]
+        paired_vs_eager = [pe / fw for pe, fw in zip(pt_eagers, fa_walls)]
+        paired_vs_best = [pb / fw for pb, fw in zip(pt_bests, fa_walls)]
+
+        fa_wall = statistics.median(fa_walls)
+        fa_us = statistics.median(fa_devs)
+        pt_eager = statistics.median(pt_eagers)
+        pt_best = statistics.median(pt_bests)
+        sp_eager = statistics.median(paired_vs_eager)
+        sp_best = statistics.median(paired_vs_best)
+
         pt_info = pt_map[name]
-        fa_wall = row["wall_us"]
+        best_mode, _ = min(pt_info.items(), key=lambda mode: mode[1]["wall_us"])
         if name == "bf16-audio-transformer-6layer-adamw":
             row["tokens_per_second"] = 2048 * 1e6 / fa_wall
-        pt_eager = pt_info["eager_us"]["wall_us"]
-        best_mode, best = min(pt_info.items(), key=lambda mode: mode[1]["wall_us"])
-        pt_best = best["wall_us"]
-        sp_eager = pt_eager / fa_wall
-        sp_best = pt_best / fa_wall
+        bytes_moved = row.get("bytes_moved", 0)
+        flops = row.get("flops", 0)
+        gb_per_s = (bytes_moved / (fa_us * 1e3)) if bytes_moved > 0 and fa_us > 0 else None
+        tflops = (flops / (fa_us * 1e6)) if flops > 0 and fa_us > 0 else None
+        if tflops is not None:
+            roof_str = f"{tflops:6.2f} TFLOPS"
+        elif gb_per_s is not None:
+            roof_str = f"{gb_per_s:6.1f} GB/s  "
+        else:
+            roof_str = "-"
         if sp_eager >= 1.0:
             wins_eager += 1
         if sp_best >= 1.0:
             wins_best += 1
-        print(f"{name:38s} | {fa_wall:8.1f}us | {pt_eager:8.1f}us | {pt_best:8.1f}us | {sp_eager:7.2f}x | {sp_best:7.2f}x")
+        print(f"{name:38s} | {fa_wall:8.1f}us | {pt_eager:8.1f}us | {pt_best:8.1f}us | {sp_eager:7.2f}x | {sp_best:7.2f}x | {roof_str:>13s}")
+        all_wall_samples = [s for b in block_records for s in b["fa"][row_idx]["wall_samples_us"]]
+        all_dev_samples = [s for b in block_records for s in b["fa"][row_idx]["device_samples_us"]]
         summary["benchmarks"].append({
             "name": name,
             "fast_audio_us": fa_us,
             "fast_audio_wall_us": fa_wall,
+            "block_fa_wall_us": fa_walls,
+            "block_pt_eager_wall_us": pt_eagers,
+            "block_pt_best_wall_us": pt_bests,
+            "achieved_gb_per_s": gb_per_s,
+            "achieved_tflops": tflops,
             "fast_audio": {
                 **row,
-                "device_latency": distribution(row["device_samples_us"]),
-                "wall_latency": distribution(row["wall_samples_us"]),
+                "device_latency": distribution(all_dev_samples),
+                "wall_latency": distribution(all_wall_samples),
             },
             "pytorch": pt_info,
             "pytorch_best_wall_mode": best_mode,
             "speedup_vs_eager": sp_eager,
             "speedup_vs_best": sp_best,
         })
-    print("-" * 100)
+    print("-" * 116)
     print(f"Score: {wins_eager}/{len(fa_rows)} vs PyTorch BF16 Eager | {wins_best}/{len(fa_rows)} vs PyTorch BF16 Best (Compile/Graph)")
     with open(out_json, "w") as f:
         json.dump(summary, f, indent=2)
     print(f"Saved report to {out_json}")
+    write_receipt("a0", SimpleNamespace(blocks=blocks, device="cuda"), out_json, summary)
 
 
 if __name__ == "__main__":

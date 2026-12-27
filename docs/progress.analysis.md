@@ -1,7 +1,7 @@
 ---
 source: progress.md
-lines: 1656
-generated_at: 2026-11-23
+lines: 2233
+generated_at: 2026-12-27
 ---
 
 Progress navigation by milestone; evidence remains in the source and linked artifacts.
@@ -10,6 +10,16 @@ Progress navigation by milestone; evidence remains in the source and linked arti
 
 | Intent | Lines | Notes |
 | --- | --- | --- |
+| 2026-12-27: Historical regression debt closeout, Ticket B2 closed, SQLite DB & website refresh | 2211–2233 | 315/315 fresh + 25/25 retained = 340/340 publishable cases PASS across 23 suites (RTX 4090 170/170, T4 32/32, Xeon 11/11, EPYC 23/23, Intel i5 79/79); `audit --publishable-only` returns `[]`; only Pre-A GTCRN retains `[EXEMPT: blocked by B4 + C6]`; Colab L4 HTTP 503 recorded transparently |
+| 2026-12-21: Performance reopened, B2 indexing in progress | 2183–2209 | Per-case gate before B3, sole GTCRN dependency exception, Intel and T4 screens |
+| 2026-12-21: Ticket B1 closed (U32/Bool/Complex64 storage, zero-copy pair views, aux Tape leaves, AVX2+FMA/NT CPU & 128-bit float4/block-bcast CUDA complex plans, CPU & L4 sm_89 receipts) | 2134–2181 | Complete Local Intel, Colab fa-cpu, T4 & L4 Step Measurement Receipts; L4 52/52 0 spills, 20/20 CUDA tests, 3/3 sanitizer 0 errors/hazards, nsys 1 graph/0 hot allocs, 9/9 ops 233.6–257.5 GB/s (102.1%–112.6% measured ceiling), 1.699× vs Eager / 1.240× vs Best / 10/10 vs Inductor; fa-cpu 10/10 wins (2.339× Eager / 2.034× Best); Miri 12/12 0 UB |
+| 2026-12-20: Ticket A6 closed / Phase A complete (IEEE FP16 Tensor Core path, SM75/SM80+ FlashAttention-2, zero-sync captured GradScaler, T4 sm_75 & L4 sm_89 receipts) | 2066–2131 | Complete T4 & L4 Step Measurement Receipts; T4 10/10 wins (1.248× train, 1.392× ops, 1.332× all, 240 GB/s M=1 GEMV, max_rel_err=0.00193); L4 1.171× train / 1.092× ops / 4.471× vs Eager, 0 spills, 33/33 CUDA tests, 6/6 sanitizer 0 errors/hazards across T4+L4 |
+| 2026-12-17: Ticket A5 closed (mixed-precision NVRTC fusion, unified master-weight AdamW, Intel oneDNN BF16/AVX2 fallback, fa-cpu & L4 sm_89 receipts) | 2019–2064 | Complete fa-cpu & L4 Step Measurement Receipts; 1.162× geomean vs pt_amp (compile+cg), 1.045× vs pt_bf16, 3.836× vs pt_eager; 2.65–5.83× on fa-cpu; 50-step max_rel_err=0.01277; 0 spills; 28/28 CUDA tests; 3/3 sanitizer 0 errors/hazards |
+| 2026-12-14: Ticket A4 closed (BF16 Tensor Core FlashAttention-2, cp.async, D=32..256, fused 5-matmul backward, TypedTape integration, L4 sm_89 receipt) | 1943–2017 | Complete L4 Step Measurement Receipt; 1.236× infer / 1.114× train geomean on D=64/128 (1.221× / 1.097× across all 13 cases); 0 spills/stack frames; 14/14 CUDA tests; 3/3 sanitizer 0 errors/hazards |
+| 2026-11-26: Ticket A3 closed (cuDNN v9 Graph BF16/FP16/TF32 1D/2D & transposed conv, NCHW/NHWC, fused epilogues, L4 sm_89 receipt) | 1875–1941 | Complete L4 Step Measurement Receipt; 16/16 wins vs PyTorch 2.14.1 cuDNN (1.32–2.35× fwd, 1.13–1.96× train, up to 95.3 TFLOPS / 110.1× vs FP32); 3/3 sanitizer 0 errors/hazards |
+| 2026-11-26: Ticket A2 closed (cublasLt TC Matmul/BMM, fused epilogues, M=1..8 WarpGemv, L4 sm_89 receipt + A1 L4 confirm) | 1803–1873 | Complete L4 Step Measurement Receipt; 13/13 A2 operator wins vs PyTorch Eager/Compile/CUDA Graph (1.03–1.89× vs best; 82.2 TFLOPS GEMM; 1171 GB/s L2 GEMV); 5/5 A1 L4 Cast >80% GDDR6 |
+| 2026-11-26: Ticket A1 qualified (unified typed storage, FrozenWeight, coalesced Cast, mixed TypedTape on CPU/Miri/T4) | 1735–1801 | Complete Step Measurement Receipt; 7/7 wins vs PyTorch 2.14.1 on T4 (Cast 221–254 GB/s, 1.05–1.21×; FFN 1.12–1.30×; parity 1.86e-9); sm_80+ BF16 TC confirmed in A2 |
+| 2026-11-24: Ticket A0 closed (audit, WAR-hazard fix, 6/6 sanitizer pass, nsys trace & 3-block L4 freeze) | 1658–1732 | Complete Step Measurement Receipt; 1.12x speed & 0.72-0.85x VRAM vs PyTorch BF16 compile/graph; long SDPA gap retained for A4 |
 | 2026-11-23: objective refocused on comprehensive PyTorch leadership | 1637–1656 | Direction adjustment deferring non-PyTorch framework/C++ inference engine comparisons; preserves historical evidence |
 | 2026-11-23: BF16 SDPA fallback and GTCRN C++ inference screen | 1554–1635 | Release A/B, resource traces, CUDA safety and direct CPU ORT comparison |
 | 2026-11-23: A0 prototype screen | 1474–1552 | Paired CPU cross-entropy measurements, matched L4 training screen, sanitizer race reproduction and verification |

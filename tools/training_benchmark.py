@@ -16,6 +16,8 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from benchmark_receipt import write_receipt
 from tools.training_protocol import PROTOCOL, load_protocol, sha, require, order, control, check_snapshot, check_profile_snapshot, fixtures, snapshot_update
 from tools.pointwise_benchmark import Peer, log_command
 from tools.compare_torch import source_manifest, cpu_identity, command_output
@@ -326,6 +328,18 @@ def main():
         report.update(status="failed", error=str(error), traceback=traceback.format_exc()); save(); raise
     report["elapsed_seconds"] = time.monotonic() - started
     save(); print(report["status"], flush=True)
+    if not args.validate_only:
+        dev = p["strata"][args.platform]["device"]
+        receipt_report = {
+            "device": dev,
+            "gpu": report["environment"].get("gpu_identity") if dev == "cuda" else None,
+            "device_label": report["environment"]["cpu"].get("model name", "CPU") if dev == "cpu" else None,
+            "torch_version": report["environment"]["torch"],
+            "threads": 1,
+            "blocks": p["strata"][args.platform]["blocks"],
+            "cases": report["cases"],
+        }
+        write_receipt("training", args, destination, receipt_report)
 
 
 if __name__ == "__main__":

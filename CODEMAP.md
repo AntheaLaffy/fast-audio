@@ -1,7 +1,7 @@
 ---
 mode: maintenance
 commit: 15cda6c
-generated_at: 2026-11-23
+generated_at: 2026-12-01
 ignore: See Scope and Exclusions
 ---
 
@@ -18,8 +18,11 @@ sources, build configuration and documentation. Maps themselves are navigation a
 | --- | --- | --- |
 | `.git/`, `target/`, `.venv/`, `.project-maintenance/`, `.serena/`, `**/__pycache__/`, `**/*.pyc` | Excluded | VCS, build, environment, review-state, external-agent cache and interpreter artifacts; `.gitignore` |
 | `nas_access/` | Excluded | Private, user-supplied connection credentials; `.gitignore`; never include in source archives |
+| `references/` | Excluded | Local external reference repositories cloned for architecture/implementation study; `.gitignore`; never include in source archives |
 | `Cargo.lock` | Excluded | Generated dependency lock; still part of build and benchmark source fingerprints |
-| `benchmarks/results/` | Boundary only | Raw measurements, source archives, compressed measured binaries/traces and archived one-off analysis scripts; indexed only as a reproducibility boundary |
+| `benchmarks/receipts/v1/` | Measurement publication | Append-only standardized latest-tracking receipts consumed by the website; historical receipts explicitly record when source artifacts were retired |
+| `benchmarks/measurements.sqlite3` | Local measurement database | Ignored transactional SQLite query store rebuilt from versioned publication receipts |
+| `benchmarks/results/` | Retired legacy boundary | Historical raw measurement tree was cleared on 2026-12-22 after conversion of the 16 registered website records |
 | `models/gtcrn/gtcrn.py`, `models/gtcrn/upstream_infer.py`, `models/gtcrn/LICENSE` | Included, immutable vendor snapshot | Preserve upstream bytes and MIT attribution; hash-checked by `upstream.json`, adapters live in `tools/` |
 
 ## Task Guide
@@ -27,7 +30,7 @@ sources, build configuration and documentation. Maps themselves are navigation a
 | Task | Domain | Target | Also Check |
 | --- | --- | --- | --- |
 | Maintain the project website | Website | `website/CODEMAP.md` | `README.md` and the relevant runtime contract when publishing examples or measurements |
-| Continue the project objective | Direction | `target.md`, `docs/roadmap.md`, `docs/plan-phases-a-d.md`, `docs/progress.analysis.md` | `docs/competitive-analysis-v1.md`, indexed progress ranges and `reference.md` for original environment notes |
+| Continue the project objective | Direction | `target.md`, `docs/roadmap.md`, `docs/plan-phases-a-d.md`, `docs/progress.analysis.md` | `docs/competitive-analysis-v1.md`, `docs/modelos-reference-study-v1.md`, indexed progress ranges and `reference.md` for original environment notes |
 | Change tensor contracts or audio geometry | Storage | `src/CODEMAP.md` | `tests/` and `docs/architecture.md` for public contract changes |
 | Reconstruct audio or validate full spectra | Audio | `examples/CODEMAP.md`, `src/CODEMAP.md` | `tools/check_audio.py`, `tests/`, `docs/architecture.md` |
 | Change 2D/grouped/transposed convolution | Spatial | `src/CODEMAP.md`, `native/CODEMAP.md` | `tests/conv2d.rs`, actual GTCRN stage captures |
@@ -35,7 +38,9 @@ sources, build configuration and documentation. Maps themselves are navigation a
 | Build normalization, stable softmax/log-softmax and nonlinear reductions | Numerical blocks / Gradients | `docs/norm-v1.md`, `docs/softmax-v1.md`, `docs/reduction-v1.md`, `src/CODEMAP.md` | `LayerNorm`/`RmsNorm`/`GroupNorm`, `Softmax`/`LogSoftmax`, `Max`/`Min`/`LogSumExp` forward and local VJPs on CPU/CUDA, NaN/inf/tie parity and tape/fusion integration |
 | Build broadcast batched matmul and fused Flash SDPA | Sequence / Dense algebra | `docs/bmm-v1.md`, `docs/sdpa-v1.md`, `src/CODEMAP.md`, `native/CODEMAP.md` | Arbitrary-rank broadcast `Bmm` (`Collapsed2d`/`CublasStridedBatched`/`TiledCuda`) and strict-FP32 O(T)-memory Flash `Sdpa` (MHA/GQA, causal/non-causal, zero-atomic `dQ`/`dK`/`dV`) |
 | Build differentiable structural padding and concatenation | Tensor algebra / Gradients | `docs/structural-v1.md`, `src/CODEMAP.md`, `native/CODEMAP.md` | `Pad` (`Constant`/`Reflect`/`Replicate`, zero-atomic backward gather) and `Cat`/`cat_all` on CPU/CUDA |
-| Build native fused AdamW, global L2 grad clipping and checkpoints | Optimizers / Checkpointing | `docs/optim-v1.md`, `src/CODEMAP.md`, `native/CODEMAP.md` | `cpu::AdamW`, `cuda::AdamW`, deterministic FP64 global L2 grad clipping, single-CUDA-Graph dynamic-LR `step_scalar_adamw_captured` and checksummed cross-device `Checkpoint` |
+| Build native fused AdamW, global L2 grad clipping and checkpoints | Optimizers / Checkpointing | `docs/optim-v1.md`, `src/CODEMAP.md`, `native/CODEMAP.md` | `cpu::AdamW`, `cuda::AdamW` (FP32 & BF16/F16 master weights), deterministic FP64 global L2 grad clipping, single-CUDA-Graph dynamic-LR `step_scalar_adamw_captured` and checksummed cross-device `Checkpoint` |
+| Extend mixed-precision NVRTC fusion, BF16 pointwise or Intel BF16 oneDNN | Mixed precision | `src/autograd/CODEMAP.md`, `src/cuda/CODEMAP.md`, `src/CODEMAP.md`, `native/CODEMAP.md` | `fusion.rs` (`analyze_mixed_step_fusion`), `typed_tape.rs`, `typed_host.rs`, `onednn.rs`/`onednn.cpp`, `cast.rs`, `tests/a5_mixed_*.rs` |
+| Build typed indexing, embedding, gather or deterministic scatter-add | Indexing / Audio | `docs/indexing-v1.md`, `src/CODEMAP.md`, `src/cuda/CODEMAP.md`, `native/CODEMAP.md` | `src/indexing.rs`, `src/cuda/indexing.rs`, `native/indexing.{h,cu}`, `tests/indexing_{cpu,cuda}.rs`, `examples/bench_b2_{cpu,gpu}.rs`, `tools/bench_b2_vs_pytorch.py` |
 | Validate the existing complete-graph regression | Model fixture | `models/CODEMAP.md`, `docs/gtcrn.md` | `tools/CODEMAP.md`, `src/gru.rs`, captured shapes and profiles; no new application work in year one |
 | Plan foundational tensor, autodiff and runtime work | Foundation | `docs/roadmap.md`, `docs/architecture.md` | `src/CODEMAP.md`, operator/backward coverage and reproducible CPU/GPU evidence |
 | Build general reductions and their local derivatives | Reduction | `docs/reduction-v1.md`, `src/CODEMAP.md` | Storage/view-adjoint contracts, independent numerical/gradient oracles and CPU/CUDA resource checks |
@@ -54,7 +59,7 @@ sources, build configuration and documentation. Maps themselves are navigation a
 
 | Dir | Domain | Depends On | Purpose |
 | --- | --- | --- | --- |
-| [website/](website/CODEMAP.md) | Website | React, TypeScript, Vite | Multilingual installation, runnable tutorials, API index and benchmark explorer |
+| [website/](website/CODEMAP.md) | Website | React, TypeScript, Vite | Sonic Atlas exhibition, multilingual developer directory, searchable Rust symbols and methods, benchmarks |
 | [src/](src/CODEMAP.md) | Storage / Execution / Training | RustFFT; native adapters | Public Rust API, prepared inference/training execution, model lowering, CPU/CUDA plans and operator benchmark workers |
 | [native/](native/CODEMAP.md) | Execution | Intel oneMKL/oneDNN; CUDA/cuBLAS/cuFFT/cuDNN | Header-checked vendor ABI, planned convolution and CUDA kernels |
 | [tests/](tests/CODEMAP.md) | Correctness | Rust public API | Independent oracles, geometry, reuse, allocation and ownership checks |
@@ -72,10 +77,10 @@ sources, build configuration and documentation. Maps themselves are navigation a
 | `LICENSE` | Distribution | MITNC-1.0 license for fast-audio project code |
 | `CHANGELOG.md` | Distribution | User-visible changes and public preview history |
 | `.github/workflows/ci.yml` | CI | Change-scoped portable Rust, Cargo package and website checks with one merge status |
-| `build.rs` | Build | Compile/link selected native adapters and configure SDK/architecture overrides |
+| `build.rs` | Build | Compile/link selected native adapters with parallel per-`.cu` mtime-incremental `nvcc` builds and SDK/architecture overrides |
 | `.gitignore` | Build | Keep private access material, environments and generated artifacts out of Git |
 | `.gitattributes` | Reproduction | Preserve byte-identical vendor snapshots, frozen protocols and checksummed raw/derived measurement artifacts, including emitted whitespace |
 | `README.md` | Direction | Project status, build/API examples and measurement entry points |
-| `AGENTS.md` | Navigation / Environment | English documentation rule, map navigation protocol, and Colab CLI CPU/GPU instance-separation and Google Drive I/O rules |
+| `AGENTS.md` | Navigation / Environment | English documentation rule, map navigation protocol, per-case `>= 0.95x` regression-line & dependency-exemption protocol, dedicated `aigate` RTX 3090 GPU stratum rules, and Colab CLI CPU/GPU isolation rules |
 | `target.md` | Direction | Original user-authored long-term objective |
 | `reference.md` | Environment | Original user-authored dependency/hardware setup notes |

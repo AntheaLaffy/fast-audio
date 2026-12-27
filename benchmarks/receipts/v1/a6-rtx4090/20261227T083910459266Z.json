@@ -1,0 +1,643 @@
+{
+  "schema_version": 1,
+  "id": "a6-rtx4090",
+  "run_id": "20261227T083910459266Z",
+  "measured_at": "2026-12-27T08:39:10.459266Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "c6c0758+worktree",
+  "protocol_id": "a6-v1",
+  "stratum": "NVIDIA GeForce RTX 4090",
+  "boundary": "FP16 training steps, GEMV and FlashAttention-2 operators",
+  "source": "benchmarks/results/2026-12-27-debt-closeout/a6_rtx4090.json",
+  "source_sha256": "3375002c4b6c0285c40ddc893d16c9c04719d491128eedaa13fd0a00f71568c7",
+  "context": {
+    "suite": "A6 · FP16 training and operators",
+    "device_class": "cuda",
+    "source_retained": false,
+    "torch_version": "2.12.1+cu130",
+    "cuda_version": "13.0",
+    "cudnn_version": 92000,
+    "arch": "sm_89",
+    "max_50step_rel_err": 0.00196825373800489,
+    "blocks": 3,
+    "warmup": 20,
+    "iters": 100,
+    "comparison_label": "PyTorch"
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "f16_mlp",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 50.936,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 51.347,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 51.788,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 7.905080571697817,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 120.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 18379248.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_fp16",
+          "latency": 116.3305714726448,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 2535.591833293438,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_swiglu",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 462.233,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 464.178,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 464.377,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 125.43902857649714,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 120.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 171972984.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_fp16",
+          "latency": 577.9527127742767,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 1298.2934713363647,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_transformer",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 490.637,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 492.571,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 492.911,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 93.00975572571983,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 4333880.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 157440856.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_fp16",
+          "latency": 639.2383947968483,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 4531.233571469784,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_conv1d",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 193.365,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 194.127,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 298.244,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 99.95269481033279,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 14155896.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 108540368.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "amp_fp16",
+          "latency": 303.16319316625595,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 2967.366948723793,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_gemv_m1",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 4.733,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 4.855,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 4.901,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 1774.0967673779844,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.7723659412634694,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 8396800.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 7.379509042948484,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 39.966776967048645,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_gemv_m4",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 5.129,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 5.167,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 6.018,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 1641.9138233573797,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 6.542100214466758,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 8421376.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 7.667578756809235,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 40.83034582436085,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d64_t1024_infer",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 53.12,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 53.611,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 53.761,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 80.8540530120482,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 16777216.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 73.39846342802048,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 112.03158646821976,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d64_t1024_train",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 161.486,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 162.548,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 163.018,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 93.08785613613564,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 8650752.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 42205184.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 251.25499814748764,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 504.07275557518005,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d128_t1024_infer",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 77.216,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 77.717,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 77.958,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 111.24552673021135,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 0.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 33554432.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 102.55351662635803,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 141.62808656692505,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d128_t1024_train",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 286.111,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 287.243,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 287.573,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 105.08079406943459,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 17039360.0,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "tracked_bytes": {
+          "unit": "bytes",
+          "value": 84148224.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 430.59419840574265,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 578.8747221231461,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}
