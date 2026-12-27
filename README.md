@@ -4,7 +4,7 @@
 
 A performance-first Rust audio deep learning framework for Intel CPUs and NVIDIA GPUs.
 
-Explore the [project website](https://anthealaffy.github.io/fast-audio/) in English, Chinese or Japanese for installation, tutorials, API signatures and interactive benchmarks. The [website guide](website/README.md) covers building and hosting the site.
+Visit [Sonic Atlas](https://anthealaffy.github.io/fast-audio/) to hear three original soundscapes and explore their 4K artwork. The developer library covers installation, tutorials, API signatures and interactive benchmarks in English, Chinese and Japanese. The [website guide](website/README.md) covers building and hosting the site.
 
 ## Use the Rust crate
 

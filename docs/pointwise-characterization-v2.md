@@ -87,17 +87,17 @@ Both hardware-specific release builds complete. The same 24-case readiness/trans
 suite then passes on Intel and NVIDIA, including the original `gapped-add` failure,
 both arities and scalar broadcast orders. All 72 Intel and 120 NVIDIA validation-only
 windows pass the original FP64/input/hole/repeat checks. Worker shutdown receipts and
-logs are verified. The [harness audit](../benchmarks/results/2026-10-19-pointwise-v2-harness-audit.json)
-and [runner](../benchmarks/results/2026-10-19-pointwise-v2-harness-audit.py) verify both
+logs are verified. The harness audit (historical raw artifact removed 2026-12-22)
+and runner (historical raw artifact removed 2026-12-22) verify both
 115-file archives against the committed producer, exact compressed executables and
 sealed build/worker logs. Raw arrays remain on the collecting hosts and are not
 recomputed from copied receipts.
 
-An earlier [CPU capability probe](../benchmarks/results/2026-10-19-pointwise-copyout-probe.log)
-and [GPU probe](../benchmarks/results/2026-10-19-pointwise-copyout-gpu-probe.log)
+An earlier CPU capability probe (historical raw artifact removed 2026-12-22)
+and GPU probe (historical raw artifact removed 2026-12-22)
 cover all eight gapped/transposed-output Add/Mul/Sigmoid/Softplus cases, each reporting
 one generated kernel. GPU capture/replay passes three repeats per case with preserved
-input/holes. The [GPU probe source](../benchmarks/results/2026-10-19-pointwise-copyout-gpu-probe.py)
+input/holes. The GPU probe source (historical raw artifact removed 2026-12-22)
 is self-hash-verified; these are capability diagnostics, not latency measurements.
 
 The complete 56-case contexts finish after the harness audit, with source and

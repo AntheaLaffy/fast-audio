@@ -1,6 +1,7 @@
 /target/
 /.venv/
 /nas_access/
+/references/
 /.project-maintenance/
 /.serena/
 __pycache__/

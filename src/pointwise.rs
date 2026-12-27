@@ -304,6 +304,15 @@ impl UnaryPlan {
     }
     pub fn run(&self, source: &TensorView<'_>, destination: &mut TensorViewMut<'_>) -> Result<()> {
         self.spec.validate([source.layout], destination.layout)?;
+        if self.spec.len == 0 {
+            return Ok(());
+        }
+        if self
+            .spec
+            .try_unary_avx2(self.operation, source.data, destination.data)
+        {
+            return Ok(());
+        }
         match self.operation {
             UnaryOp::Neg => self.spec.unary(source.data, destination.data, |x| {
                 f32::from_bits(x.to_bits() ^ 0x80000000)
@@ -437,6 +446,113 @@ fn softplus_vml(x: &[f32], out: &mut [f32]) {
     }
 }
 impl PointwiseSpec<1> {
+    fn try_unary_avx2(&self, op: UnaryOp, source: &[f32], destination: &mut [f32]) -> bool {
+        if !crate::simd_math::avx2_available() {
+            return false;
+        }
+        let ([sx], sy) = self.inner_strides();
+        if sy == 1 && sx == 1 && self.inner >= 8 {
+            if self.rows == 1 {
+                let x = self.offsets[0] as usize;
+                let y = self.output_offset as usize;
+                return crate::simd_math::unary_contiguous_avx2(
+                    op,
+                    &source[x..x + self.inner],
+                    &mut destination[y..y + self.inner],
+                );
+            }
+            for row in 0..self.rows {
+                let ([x], y) = self.row_offsets(row);
+                crate::simd_math::unary_contiguous_avx2(
+                    op,
+                    &source[x as usize..][..self.inner],
+                    &mut destination[y as usize..][..self.inner],
+                );
+            }
+            return true;
+        }
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        if self.axes.len() >= 2 && sy == 1 && sx != 0 && sx != 1 {
+            let outer = &self.axes[self.axes.len() - 2];
+            if outer.inputs[0] == 1 && outer.dim >= 8 && self.inner >= 8 {
+                let rows = outer.dim;
+                let cols = self.inner;
+                let planes = self.rows / rows;
+                if planes == 1 {
+                    // SAFETY: `avx2_available()` is true; validated layouts guarantee every
+                    // `(r, c)` in `0..rows x 0..cols` maps to valid `c * sx + r` in `source`
+                    // and injective `r * outer.output + c` in non-aliasing `destination`.
+                    unsafe {
+                        crate::simd_math::unary_transpose_2d_avx2(
+                            op,
+                            source.as_ptr().offset(self.offsets[0]),
+                            destination.as_mut_ptr().offset(self.output_offset),
+                            rows,
+                            cols,
+                            sx,
+                            outer.output,
+                        );
+                    }
+                } else {
+                    for plane in 0..planes {
+                        let ([x], y) = self.row_offsets(plane * rows);
+                        // SAFETY: same validated non-aliasing strided span proof per plane.
+                        unsafe {
+                            crate::simd_math::unary_transpose_2d_avx2(
+                                op,
+                                source.as_ptr().offset(x),
+                                destination.as_mut_ptr().offset(y),
+                                rows,
+                                cols,
+                                sx,
+                                outer.output,
+                            );
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        if self.inner >= 16
+            && sx != 0
+            && sx.unsigned_abs() <= 4
+            && sy.unsigned_abs() <= 4
+            && (sx.unsigned_abs() > 1 || sy.unsigned_abs() > 1 || sx == -1)
+        {
+            if self.rows == 1 {
+                // SAFETY: `avx2_available()` is true; bound views guarantee valid offsets
+                // `k * sx` in `source` and injective `k * sy` in `destination` for `k in 0..inner`.
+                unsafe {
+                    crate::simd_math::unary_strided_tile_avx2(
+                        op,
+                        source.as_ptr().offset(self.offsets[0]),
+                        destination.as_mut_ptr().offset(self.output_offset),
+                        self.inner,
+                        sx,
+                        sy,
+                    );
+                }
+            } else {
+                for row in 0..self.rows {
+                    let ([x], y) = self.row_offsets(row);
+                    // SAFETY: same validated strided row span proof per row.
+                    unsafe {
+                        crate::simd_math::unary_strided_tile_avx2(
+                            op,
+                            source.as_ptr().offset(x),
+                            destination.as_mut_ptr().offset(y),
+                            self.inner,
+                            sx,
+                            sy,
+                        );
+                    }
+                }
+            }
+            return true;
+        }
+        false
+    }
     #[cfg(feature = "mkl")]
     fn unary_vml(
         &self,
@@ -556,6 +672,15 @@ impl BinaryPlan {
     ) -> Result<()> {
         self.spec
             .validate([left.layout, right.layout], destination.layout)?;
+        if self.spec.len == 0 {
+            return Ok(());
+        }
+        if self
+            .spec
+            .try_binary_avx2(self.operation, left.data, right.data, destination.data)
+        {
+            return Ok(());
+        }
         match self.operation {
             BinaryOp::Add => self
                 .spec
@@ -603,6 +728,152 @@ fn dense_binary<const A: bool, const B: bool>(
     }
 }
 impl PointwiseSpec<2> {
+    fn try_binary_avx2(
+        &self,
+        op: BinaryOp,
+        left: &[f32],
+        right: &[f32],
+        destination: &mut [f32],
+    ) -> bool {
+        if !crate::simd_math::avx2_available() {
+            return false;
+        }
+        let ([sa, sb], so) = self.inner_strides();
+        if so == 1 && (sa == 0 || sa == 1) && (sb == 0 || sb == 1) && self.inner >= 8 {
+            let a_bcast = sa == 0;
+            let b_bcast = sb == 0;
+            let a_len = if a_bcast { 1 } else { self.inner };
+            let b_len = if b_bcast { 1 } else { self.inner };
+            if self.rows == 1 {
+                let a = self.offsets[0] as usize;
+                let b = self.offsets[1] as usize;
+                let out = self.output_offset as usize;
+                return crate::simd_math::binary_contiguous_avx2(
+                    op,
+                    &left[a..a + a_len],
+                    &right[b..b + b_len],
+                    a_bcast,
+                    b_bcast,
+                    &mut destination[out..out + self.inner],
+                );
+            }
+            for row in 0..self.rows {
+                let ([a, b], out) = self.row_offsets(row);
+                crate::simd_math::binary_contiguous_avx2(
+                    op,
+                    &left[a as usize..][..a_len],
+                    &right[b as usize..][..b_len],
+                    a_bcast,
+                    b_bcast,
+                    &mut destination[out as usize..][..self.inner],
+                );
+            }
+            return true;
+        }
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        if self.axes.len() >= 2 && so == 1 {
+            let outer = &self.axes[self.axes.len() - 2];
+            let a_sr = outer.inputs[0];
+            let b_sr = outer.inputs[1];
+            let a_trans = a_sr == 1 && sa != 0 && sa != 1;
+            let b_trans = b_sr == 1 && sb != 0 && sb != 1;
+            let a_ok = a_trans || sa == 1 || sa == 0;
+            let b_ok = b_trans || sb == 1 || sb == 0;
+            if (a_trans || b_trans) && a_ok && b_ok && outer.dim >= 8 && self.inner >= 8 {
+                let rows = outer.dim;
+                let cols = self.inner;
+                let planes = self.rows / rows;
+                if planes == 1 {
+                    // SAFETY: `avx2_available()` is true; at least one operand is transposed
+                    // (`sr == 1`), the other is transposed/contiguous/row-broadcast, and all
+                    // `(r, c)` in `0..rows x 0..cols` stay within valid non-aliasing spans.
+                    unsafe {
+                        crate::simd_math::binary_transpose_2d_avx2(
+                            op,
+                            left.as_ptr().offset(self.offsets[0]),
+                            right.as_ptr().offset(self.offsets[1]),
+                            destination.as_mut_ptr().offset(self.output_offset),
+                            rows,
+                            cols,
+                            a_sr,
+                            sa,
+                            b_sr,
+                            sb,
+                            outer.output,
+                        );
+                    }
+                } else {
+                    for plane in 0..planes {
+                        let ([a, b], out) = self.row_offsets(plane * rows);
+                        // SAFETY: same validated non-aliasing strided span proof per plane.
+                        unsafe {
+                            crate::simd_math::binary_transpose_2d_avx2(
+                                op,
+                                left.as_ptr().offset(a),
+                                right.as_ptr().offset(b),
+                                destination.as_mut_ptr().offset(out),
+                                rows,
+                                cols,
+                                a_sr,
+                                sa,
+                                b_sr,
+                                sb,
+                                outer.output,
+                            );
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        if self.inner >= 16
+            && sa.unsigned_abs() <= 4
+            && sb.unsigned_abs() <= 4
+            && so.unsigned_abs() <= 4
+            && (sa.unsigned_abs() > 1
+                || sb.unsigned_abs() > 1
+                || so.unsigned_abs() > 1
+                || sa == -1
+                || sb == -1)
+        {
+            if self.rows == 1 {
+                // SAFETY: `avx2_available()` is true; bound layouts validate all offsets
+                // `k * sa`, `k * sb`, and injective `k * so` for `k in 0..inner`.
+                unsafe {
+                    crate::simd_math::binary_strided_tile_avx2(
+                        op,
+                        left.as_ptr().offset(self.offsets[0]),
+                        right.as_ptr().offset(self.offsets[1]),
+                        destination.as_mut_ptr().offset(self.output_offset),
+                        self.inner,
+                        sa,
+                        sb,
+                        so,
+                    );
+                }
+            } else {
+                for row in 0..self.rows {
+                    let ([a, b], out) = self.row_offsets(row);
+                    // SAFETY: same validated strided row span proof per row.
+                    unsafe {
+                        crate::simd_math::binary_strided_tile_avx2(
+                            op,
+                            left.as_ptr().offset(a),
+                            right.as_ptr().offset(b),
+                            destination.as_mut_ptr().offset(out),
+                            self.inner,
+                            sa,
+                            sb,
+                            so,
+                        );
+                    }
+                }
+            }
+            return true;
+        }
+        false
+    }
     fn binary(
         &self,
         left: &[f32],

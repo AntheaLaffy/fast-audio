@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fast-audio.dev/schemas/benchmark-receipt-v1.schema.json",
+  "title": "fast-audio benchmark publication receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "id", "run_id", "measured_at", "status", "publishable",
+    "commit", "protocol_id", "stratum", "boundary", "source", "source_sha256",
+    "metrics", "cases"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "measured_at": { "type": "string", "format": "date-time" },
+    "status": { "enum": ["current", "superseded", "void", "unscored"] },
+    "publishable": { "type": "boolean" },
+    "commit": { "type": "string", "minLength": 7 },
+    "protocol_id": { "type": "string", "minLength": 1 },
+    "stratum": { "type": "string", "minLength": 1 },
+    "boundary": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "minLength": 1 },
+    "source_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "context": { "type": "object" },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/metric" }
+    },
+    "cases": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/case" }
+    }
+  },
+  "$defs": {
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "value", "role", "publish"],
+      "properties": {
+        "unit": { "type": "string", "minLength": 1 },
+        "value": { "type": ["number", "null"] },
+        "role": { "enum": ["outcome", "diagnostic", "calibration"] },
+        "publish": { "type": "boolean" }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "metrics", "comparisons"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/metric" }
+        },
+        "comparisons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["framework", "mode", "precision", "latency", "publish"],
+            "properties": {
+              "framework": { "type": "string", "minLength": 1 },
+              "mode": { "type": "string", "minLength": 1 },
+              "precision": { "type": "string", "minLength": 1 },
+              "latency": { "type": "number", "exclusiveMinimum": 0 },
+              "unit": { "type": "string", "minLength": 1 },
+              "publish": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -170,14 +170,14 @@ regression logs/binaries, and executes only the missing checks. It retains the o
 5400-second deadline and every numerical/resource gate. No completed full regression
 is rerun, and the original failed collection is not relabeled successful.
 
-- [Portable checks and Miri](../benchmarks/results/2026-10-19-reduction-portable-validation/validation.json).
-- [Intel checks](../benchmarks/results/2026-10-19-reduction-intel-validation/validation.json).
-- [Preserved NVIDIA failure](../benchmarks/results/2026-10-19-reduction-nvidia-validation/validation.json)
-  and [completed remaining checks](../benchmarks/results/2026-10-19-reduction-nvidia-continuation/validation.json).
-- [Collector](../benchmarks/results/2026-10-19-reduction-check.py),
-  [continuation](../benchmarks/results/2026-10-19-reduction-nvidia-continuation.py),
-  [evidence assessment](../benchmarks/results/2026-10-19-reduction-assessment.json)
-  and [audit source](../benchmarks/results/2026-10-19-reduction-assess.py).
+- Portable checks and Miri (historical raw artifact removed 2026-12-22).
+- Intel checks (historical raw artifact removed 2026-12-22).
+- Preserved NVIDIA failure (historical raw artifact removed 2026-12-22)
+  and completed remaining checks (historical raw artifact removed 2026-12-22).
+- Collector (historical raw artifact removed 2026-12-22),
+  continuation (historical raw artifact removed 2026-12-22),
+  evidence assessment (historical raw artifact removed 2026-12-22)
+  and audit source (historical raw artifact removed 2026-12-22).
 
 The assessment matches all three 122-file source inventories to the committed
 producer and verifies every command log, failure/continuation lineage and exact

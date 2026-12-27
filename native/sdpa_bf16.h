@@ -12,12 +12,14 @@ struct Bf16SdpaStrides {
     int64_t sd;
 };
 
-// Pre-configures opt-in dynamic shared memory for D=128 kernels outside CUDA Graph capture.
+// Pre-configures opt-in dynamic shared memory for all BF16 FlashAttention-2 TC kernels
+// (D in {32, 64, 80, 96, 128, 256}) outside CUDA Graph capture.
 int fa_cuda_sdpa_bf16_prepare(Context *ctx);
 
-// True O(T)-memory BF16 Tensor Core FlashAttention-2 forward (mma.sync.aligned.m16n8k16).
-// Supports MHA and GQA, causal and non-causal, [B,H,T,D] and [B,T,H,D] (including QKV views).
-// lse_f32 must have length B * H_q * T_q floats (or nullptr if backward is not needed).
+// High-throughput O(T)-memory BF16 Tensor Core FlashAttention-2 forward
+// (SM80+ cp.async pipelined mma.sync.aligned.m16n8k16, D in {32,64,80,96,128,256},
+// plus warp-cooperative signed-stride fallback for arbitrary D/strides).
+// lse_f32_opt may be nullptr for zero-LSE-write inference fast path.
 int fa_cuda_sdpa_bf16_fwd(
     Context *ctx,
     uint64_t batch,
@@ -34,10 +36,62 @@ int fa_cuda_sdpa_bf16_fwd(
     uint16_t *out, Bf16SdpaStrides so,
     float *lse_f32_opt);
 
-// True O(T)-memory zero-atomic BF16 Tensor Core FlashAttention-2 backward (dQ + fused dK/dV).
-// Workspace required:
-//   d_row_f32: B * H_q * T_q floats
-//   gqa_dk_f32, gqa_dv_f32: B * H_q * T_k * D floats each for Tensor Core GQA only.
+// Backward prep: D_row[b, h_q, q] = sum_d O[b, h_q, q, d] * dO[b, h_q, q, d].
+int fa_cuda_sdpa_bf16_bwd_prep(
+    Context *ctx,
+    uint64_t batch,
+    uint64_t h_q,
+    uint64_t t_q,
+    uint64_t d,
+    const uint16_t *o, Bf16SdpaStrides so,
+    const uint16_t *do_in, Bf16SdpaStrides sdo,
+    float *d_row_f32);
+
+// Individual dQ backward (reuses saved lse_f32 and d_row_f32).
+int fa_cuda_sdpa_bf16_bwd_dq(
+    Context *ctx,
+    uint64_t batch,
+    uint64_t h_q,
+    uint64_t h_kv,
+    uint64_t t_q,
+    uint64_t t_k,
+    uint64_t d,
+    float scale,
+    int is_causal,
+    const uint16_t *q, Bf16SdpaStrides sq,
+    const uint16_t *k, Bf16SdpaStrides sk,
+    const uint16_t *v, Bf16SdpaStrides sv,
+    const uint16_t *do_in, Bf16SdpaStrides sdo,
+    const float *lse_f32,
+    const float *d_row_f32,
+    uint16_t *dq, Bf16SdpaStrides sdq,
+    int accumulate_dq);
+
+// Individual or fused dK/dV backward (zero-scratch direct GQA accumulation).
+// Either dk_opt or dv_opt may be nullptr if only one gradient is required.
+int fa_cuda_sdpa_bf16_bwd_dkdv(
+    Context *ctx,
+    uint64_t batch,
+    uint64_t h_q,
+    uint64_t h_kv,
+    uint64_t t_q,
+    uint64_t t_k,
+    uint64_t d,
+    float scale,
+    int is_causal,
+    const uint16_t *q, Bf16SdpaStrides sq,
+    const uint16_t *k, Bf16SdpaStrides sk,
+    const uint16_t *v, Bf16SdpaStrides sv,
+    const uint16_t *do_in, Bf16SdpaStrides sdo,
+    const float *lse_f32,
+    const float *d_row_f32,
+    uint16_t *dk_opt, Bf16SdpaStrides sdk,
+    uint16_t *dv_opt, Bf16SdpaStrides sdv,
+    int accumulate_dk,
+    int accumulate_dv);
+
+// Combined O(T)-memory zero-atomic BF16 Tensor Core FlashAttention-2 backward (prep + dQ + dK/dV).
+// Zero GQA scratch required (gqa_dk_f32 / gqa_dv_f32 may be nullptr).
 int fa_cuda_sdpa_bf16_bwd(
     Context *ctx,
     uint64_t batch,
@@ -60,6 +114,41 @@ int fa_cuda_sdpa_bf16_bwd(
     uint16_t *dq, Bf16SdpaStrides sdq,
     uint16_t *dk, Bf16SdpaStrides sdk,
     uint16_t *dv, Bf16SdpaStrides sdv,
+    int accumulate_dq,
+    int accumulate_dk,
+    int accumulate_dv);
+
+// Same-stream BF16 dense copy or accumulate (used by TypedTape for O save and fused dK/dV handoff).
+int fa_cuda_sdpa_bf16_copy_or_acc(
+    Context *ctx,
+    uint64_t n,
+    const uint16_t *src,
+    uint16_t *dst,
+    int accumulate);
+
+// 5-matmul 2D-warp-split fused BF16 FlashAttention-2 backward (D in {64, 96, 128, 256}),
+// falling back to zero-atomic fa_cuda_sdpa_bf16_bwd if unsupported or dq_accum_f32 is nullptr.
+int fa_cuda_sdpa_bf16_bwd_fused(
+    Context *ctx,
+    uint64_t batch,
+    uint64_t h_q,
+    uint64_t h_kv,
+    uint64_t t_q,
+    uint64_t t_k,
+    uint64_t d,
+    float scale,
+    int is_causal,
+    const uint16_t *q, Bf16SdpaStrides sq,
+    const uint16_t *k, Bf16SdpaStrides sk,
+    const uint16_t *v, Bf16SdpaStrides sv,
+    const uint16_t *o, Bf16SdpaStrides so,
+    const uint16_t *do_in, Bf16SdpaStrides sdo,
+    const float *lse_f32,
+    float *d_row_f32,
+    float *dq_accum_f32,
+    uint16_t *dq, Bf16SdpaStrides sdq,
+    uint16_t *dk_opt, Bf16SdpaStrides sdk,
+    uint16_t *dv_opt, Bf16SdpaStrides sdv,
     int accumulate_dq,
     int accumulate_dk,
     int accumulate_dv);

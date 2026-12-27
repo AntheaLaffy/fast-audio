@@ -1,0 +1,438 @@
+{
+  "schema_version": 1,
+  "id": "b1-intel-i5",
+  "run_id": "legacy-b1-intel-i5-2026-12-21",
+  "measured_at": "2026-12-21T00:00:00Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "unrecorded-historical",
+  "protocol_id": "legacy-b1-intel-i5",
+  "stratum": "Intel Core i5-13420H",
+  "boundary": "Complex64 operator measurements",
+  "source": "benchmarks/results/2026-12-21-b1-perf-confirm/intel_local/b1_intel_bench.json",
+  "source_sha256": "fc282a25b8837df424af53b22bd2f2bea499dea95ba76b45f863086a303cb266",
+  "context": {
+    "timestamp_precision": "date",
+    "torch_version": "2.14.1+cpu",
+    "cuda_version": null,
+    "blocks": 3,
+    "warmup": 8,
+    "iters": 30,
+    "suite": "B1 · Complex64",
+    "comparison_label": "PyTorch",
+    "source_retained": false
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "ceiling_memcpy_2m",
+      "kind": "ceiling",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1591.856,
+          "role": "calibration",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 2668.5380144044757,
+          "unit": "us",
+          "publish": false
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 2668.5380144044757,
+          "unit": "us",
+          "publish": false
+        }
+      ]
+    },
+    {
+      "id": "complex_conj_fwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1750.856,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 2671.0850070230663,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 2812.2590156272054,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 2671.0850070230663,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_conj_bwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1866.908,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 2674.5739742182195,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 3056.855988688767,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 2674.5739742182195,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_add_fwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3234.743,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 3854.3050177395344,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 4171.342996414751,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 3854.3050177395344,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_mul_fwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2833.117,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 3853.2770122401416,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 3981.743997428566,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 3853.2770122401416,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_mul_bwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2896.526,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 6680.397025775164,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 20157.396036665887,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 6680.397025775164,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_abs_fwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1697.652,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 9199.899970553815,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 4089.082998689264,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · inductor",
+          "precision": "as-recorded",
+          "latency": 4089.082998689264,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_abs_bwd_2m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2316.626,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 20276.245020795614,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 17382.601974532008,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · inductor",
+          "precision": "as-recorded",
+          "latency": 17382.601974532008,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_bcast_mul_fwd_spec",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 506.6,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 440.20701898261905,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 532.6159880496562,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · eager",
+          "precision": "as-recorded",
+          "latency": 440.20701898261905,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_bcast_mul_bwd_filter",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 411.157,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 1834.3350384384394,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 1824.8640117235482,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · inductor",
+          "precision": "as-recorded",
+          "latency": 1824.8640117235482,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_tape_spec_step",
+      "kind": "train",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3270.925,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 5975.042004138231,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 5077.309033367783,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · inductor",
+          "precision": "as-recorded",
+          "latency": 5077.309033367783,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

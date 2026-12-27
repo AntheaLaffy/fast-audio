@@ -54,9 +54,11 @@ const RUST_TYPES = new Set([
   'f32',
   'i32',
   'u64',
+  'i64',
+  'bool',
 ]);
 
-function highlightRustLine(line: string, lineIndex: number): React.ReactNode {
+export function highlightRustLine(line: string, lineIndex = 0): React.ReactNode {
   const commentIdx = line.indexOf('//');
   const codePart = commentIdx >= 0 ? line.slice(0, commentIdx) : line;
   const commentPart = commentIdx >= 0 ? line.slice(commentIdx) : '';
@@ -87,7 +89,7 @@ function highlightRustLine(line: string, lineIndex: number): React.ReactNode {
       cls = 'text-sky-300';
     } else if (/^[a-z_][a-z0-9_]*$/.test(tok)) {
       const nextChar = codePart[regex.lastIndex];
-      if (nextChar === '(') {
+      if (nextChar === '(' || nextChar === '<' && /\bfn\s+$/.test(codePart.slice(0, match.index))) {
         cls = 'text-amber-200';
       } else {
         cls = 'text-zinc-200';

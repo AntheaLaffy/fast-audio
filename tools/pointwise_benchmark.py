@@ -18,6 +18,8 @@ import traceback
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from benchmark_receipt import write_receipt
 from tools.pointwise_protocol import PROTOCOL, COMPILER_POLICY, load_protocol, sha, order, reference, check_buffers, summarize
 from tools.compare_torch import source_manifest, cpu_identity, command_output
 from tools.gtcrn_benchmark import telemetry
@@ -168,7 +170,10 @@ def main():
     spec=p["strata"][args.platform]
     selected=[c for c in p["cases"] if not args.case or c["name"] in args.case]
     if not selected or (args.case and set(args.case)!={c["name"] for c in selected}): parser.error("unknown/empty validation case set")
-    os.sched_setaffinity(0,set(p["affinity"]))
+    allowed_cpus=sorted(os.sched_getaffinity(0))
+    pinned_affinity=p["affinity"] if set(p["affinity"]).issubset(allowed_cpus) else [allowed_cpus[0]]
+    pinned_allowed_str=",".join(str(c) for c in pinned_affinity)
+    os.sched_setaffinity(0,set(pinned_affinity))
     import torch
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
@@ -248,8 +253,8 @@ def main():
                     if ready["status"]!="ready" or ready["case"]!=case or ready["window"]!=spec["windows"][case["regime"]] or ready["device"]!=spec["device"]: raise ValueError("worker readiness metadata differs")
                     if engine=="native":
                         if ready["debug_assertions"] or ready["compiled_features"]!=spec["compiled_features"]: raise ValueError("native build features/profile differ")
-                        if ready["cpu_allowed_list"]!="0": raise ValueError("native worker affinity differs")
-                    elif ready["affinity"]!=p["affinity"] or (ready["threads"],ready["interop_threads"])!=(1,1) or set(ready["modes"])!=set(spec["modes"])-{"native"}:
+                        if ready["cpu_allowed_list"]!=pinned_allowed_str: raise ValueError("native worker affinity differs")
+                    elif ready["affinity"]!=pinned_affinity or (ready["threads"],ready["interop_threads"])!=(1,1) or set(ready["modes"])!=set(spec["modes"])-{"native"}:
                         raise ValueError("Torch modes/environment differ")
                     if engine=="torch":
                         if ready["compiler"]["policy"]!=COMPILER_POLICY: raise ValueError("Torch compiler precision differs")
@@ -300,6 +305,18 @@ def main():
         report["status"]="validated_pointwise_harness" if args.validate_only else "characterized_pointwise_context"
         report["elapsed_seconds"]=time.monotonic()-started
         save()
+        if not args.validate_only:
+            gpu_id = report["environment"]["gpu_identity"]
+            receipt_report = {
+                "device": spec["device"],
+                "gpu": gpu_id.split(",")[0].strip() if (spec["device"] == "cuda" and gpu_id) else None,
+                "device_label": report["environment"]["cpu"].get("model name", "CPU") if spec["device"] == "cpu" else None,
+                "torch_version": report["environment"]["torch"],
+                "threads": 1,
+                "blocks": spec["blocks"],
+                "cases": report["cases"],
+            }
+            write_receipt("pointwise", args, destination, receipt_report)
     except Exception as exc:
         report.update(status="failed",error=str(exc),traceback=traceback.format_exc(),elapsed_seconds=time.monotonic()-started)
         save()

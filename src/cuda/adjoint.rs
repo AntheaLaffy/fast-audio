@@ -1,4 +1,4 @@
-use super::{Cuda, DeviceTensor, DeviceView, check, nonnull};
+use super::{Cuda, DeviceComplex64Tensor, DeviceTensor, DeviceView, check, nonnull};
 use crate::{
     GradientMode, Layout, Result, Shape, ViewBackwardStrategy,
     adjoint::{BackwardSpec, Route, limit_index},
@@ -228,6 +228,34 @@ impl ViewBackward {
                 "view backward upstream geometry differs from the prepared layout",
             ));
         }
+        // SAFETY: session, shape and prepared geometry are checked above.
+        unsafe { self.launch(upstream.tensor.read(), out.write(), mode) }
+    }
+
+    /// Apply a projection prepared with a trailing FP32 component axis, without a cast.
+    pub(super) fn run_complex(
+        &self,
+        upstream: &DeviceComplex64Tensor,
+        out: &mut DeviceComplex64Tensor,
+        mode: GradientMode,
+    ) -> Result<()> {
+        self.cuda.owns_complex64(upstream)?;
+        self.cuda.owns_complex64(out)?;
+        self.upstream.validate_storage(upstream.shape().len() * 2)?;
+        if self.base.len() != out.shape().len() * 2 {
+            return Err(invalid("complex gradient storage length differs"));
+        }
+        // SAFETY: Complex64 contains exactly two adjacent FP32 values. Both checked
+        // buffers cover the prepared FP32 ranges and the output is exclusive.
+        unsafe { self.launch(upstream.read().cast(), out.write().cast(), mode) }
+    }
+
+    unsafe fn launch(
+        &self,
+        source: *const f32,
+        destination: *mut f32,
+        mode: GradientMode,
+    ) -> Result<()> {
         if self.base.is_empty()
             || (self.strategy == ViewBackwardStrategy::Empty && mode == GradientMode::Accumulate)
         {
@@ -239,8 +267,8 @@ impl ViewBackward {
         check(unsafe {
             fa_cuda_view_backward_run(
                 self.ptr.as_ptr(),
-                upstream.tensor.read(),
-                out.write(),
+                source,
+                destination,
                 i32::from(mode == GradientMode::Accumulate),
             )
         })

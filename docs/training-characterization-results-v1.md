@@ -11,8 +11,8 @@ Producer `3b6635754637ca81e897e6431ae88695b8c51496` implements the predeclared
 [twelve-case protocol](training-characterization-v1.md). Intel completes all 216
 timing windows. NVIDIA completes all 600 windows; its immutable collector report
 retains a profiler-export failure, resolved by an explicit diagnostic recovery.
-The [Intel assessment](../benchmarks/results/2026-10-20-training-intel-characterization-3b66357-assessment.json)
-and [recovered NVIDIA assessment](../benchmarks/results/2026-10-20-training-nvidia-characterization-3b66357-assessment.json)
+The Intel assessment (historical raw artifact removed 2026-12-22)
+and recovered NVIDIA assessment (historical raw artifact removed 2026-12-22)
 audit the full measurements separately from descriptive performance results.
 
 This closes the declared baseline, not a performance optimization. Native CPU wins
@@ -37,8 +37,8 @@ These are process-resident block medians, not independent confirmation runs.
 
 The fastest measured Intel Torch mode is full-graph Inductor in every case. The
 fastest measured NVIDIA mode is full-graph compiled CUDA graph replay in every case.
-The [complete CSV](../benchmarks/results/2026-10-20-training-all-cases.csv) lists every
-case; the [derived summary](../benchmarks/results/2026-10-20-training-summary.json)
+The complete CSV (historical raw artifact removed 2026-12-22) lists every
+case; the derived summary (historical raw artifact removed 2026-12-22)
 retains all eager/compiled/captured mode medians. Preparation and first-step observations remain
 in each case's readiness metadata in the raw reports.
 
@@ -74,7 +74,7 @@ All latencies below are microseconds. `Native/Torch` greater than one is a nativ
 | spectrum-medium | 169.881 | 17.565 | 9.671 |
 | spectrum-large | 1161.089 | 99.065 | 11.721 |
 
-![Native latency relative to the fastest measured compatible Torch mode](../benchmarks/results/2026-10-20-training-all-cases.svg)
+!Native latency relative to the fastest measured compatible Torch mode (historical raw artifact removed 2026-12-22)
 
 The tiny CPU results include the different framework dispatch boundaries. No C++
 Torch/AOTInductor deployment baseline was measured. The comparison therefore covers
@@ -141,10 +141,10 @@ Its complete numerical/timing cases are unchanged. The packaged Nsight CLI captu
 the first diagnostic but cannot locate the installed host importer. Both installed
 capture/import tools are version `2023.4.4.54-234433681190v0`.
 
-The [first recovery](../benchmarks/results/2026-10-20-training-nvidia-profile-recovery-3b66357/recovery.json)
+The first recovery (historical raw artifact removed 2026-12-22)
 imports the original dense stream directly and fails its immutability check: the
 importer changes headers and appends metadata. A pre-import lossless gzip already
-exists. The [restoration receipt](../benchmarks/results/2026-10-20-training-original-stream-restoration.json)
+exists. The restoration receipt (historical raw artifact removed 2026-12-22)
 records full-file recovery to original SHA-256
 `22cf3d8a9f75803a2d1bb2b81b3754e3155a742275283bd51eb15b14e09288a6`;
 the modified variant is retained. No prefix/trailer-only assumption is used.
@@ -152,23 +152,23 @@ The first recovery's stored counter `new_instrumented_profile_executions: 2` was
 planned count: it failed before either missing workload ran, so its actual new count
 is zero. Its failed receipt is preserved rather than rewritten.
 
-The [second recovery](../benchmarks/results/2026-10-20-training-nvidia-profile-recovery2-3b66357/recovery.json)
+The second recovery (historical raw artifact removed 2026-12-22)
 reuses the dense capture, runs only the two missing diagnostics from the same frozen
 executable, and imports copies. It performs zero new timing windows. The maintained
 collector now discovers a matching host importer and copies input before importing;
-the [real SDK check](../benchmarks/results/2026-10-20-training-importer-fix/verification.json)
+the real SDK check (historical raw artifact removed 2026-12-22)
 confirms the original stream remains unchanged without running a workload.
 The explicit recovered-profile assessment still checks every original timing,
 trajectory and transport gate; it cannot admit a numerical failure or partial case set.
 
 ## Artifact recovery and next action
 
-The [CPU archive receipt](../benchmarks/results/2026-10-20-training-intel-characterization-3b66357/profile-archives.json)
+The CPU archive receipt (historical raw artifact removed 2026-12-22)
 maps original perf streams to lossless gzip files. GPU gzip streams are retained as
 36 content-addressed chunks of at most 32 MiB, with aliases, full stream hashes and
 bounded sparse patches for the importer-modified copies in the
-[GPU archive receipt](../benchmarks/results/2026-10-20-training-gpu-profile-archives.json).
-The [recovery-chain assessment](../benchmarks/results/2026-10-20-training-recovery-assessment.json)
+GPU archive receipt (historical raw artifact removed 2026-12-22).
+The recovery-chain assessment (historical raw artifact removed 2026-12-22)
 checks failure/restoration/recovery identities and archive recovery. Compiler caches
 and raw generated FP32 files are excluded; checked payloads remain recoverable from
 hashed `objects/*.f32.gz`. No original report or sealed log is normalized.

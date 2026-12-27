@@ -163,10 +163,10 @@ Both completed backend collections freeze the same 106 source hashes. The assess
 verifies producer bytes, archives, command logs and the instrumented binary without
 rerunning completed commands or replacing outcomes:
 
-- [Intel checks](../benchmarks/results/2026-10-18-pointwise-intel-validation/validation.json).
-- [NVIDIA checks](../benchmarks/results/2026-10-18-pointwise-nvidia-validation/validation.json).
-- [Evidence assessment](../benchmarks/results/2026-10-18-pointwise-assessment.json)
-  and [assessment runner](../benchmarks/results/2026-10-18-pointwise-assessment.py).
+- Intel checks (historical raw artifact removed 2026-12-22).
+- NVIDIA checks (historical raw artifact removed 2026-12-22).
+- Evidence assessment (historical raw artifact removed 2026-12-22)
+  and assessment runner (historical raw artifact removed 2026-12-22).
 
 Both backend collections completed without retry. This is functional/resource evidence,
 not an isolated archive rebuild, fresh model collection, latency comparison, exact

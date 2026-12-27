@@ -28,8 +28,8 @@ def main():
     env=os.environ.copy()
     env["RUSTFLAGS"]=p["build"]["rustflags"]
     if args.platform=="nvidia":
-        env["CUDA_ARCH"]=p["build"]["cuda_arch"]
-        env["CUDA_HOST_CXX"]=p["build"]["cuda_host_cxx"]
+        env.setdefault("CUDA_ARCH",p["build"]["cuda_arch"])
+        env.setdefault("CUDA_HOST_CXX",p["build"]["cuda_host_cxx"])
     command=["cargo","build","--release","--locked","--offline","--bin","fa-pointwise"]
     if args.platform=="nvidia": command.extend(["--features","cuda"])
     if args.vendor_dir:

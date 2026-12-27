@@ -11,6 +11,116 @@ pub(crate) struct MappingSpec {
     pub rows: usize,
     pub contiguous: bool,
 }
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2")]
+unsafe fn copy_bytes_nt_avx2(src: *const u8, dst: *mut u8, len: usize) {
+    use std::arch::x86_64::*;
+    let head = (64 - ((dst as usize) & 63)) & 63;
+    let mut i = 0usize;
+    // SAFETY: caller verified non-overlapping readable `src` and writable `dst` of `len` bytes.
+    unsafe {
+        if head != 0 {
+            let n = head.min(len);
+            std::ptr::copy_nonoverlapping(src, dst, n);
+            i = n;
+        }
+        while i + 256 <= len {
+            let v0 = _mm256_loadu_si256(src.add(i).cast());
+            let v1 = _mm256_loadu_si256(src.add(i + 32).cast());
+            let v2 = _mm256_loadu_si256(src.add(i + 64).cast());
+            let v3 = _mm256_loadu_si256(src.add(i + 96).cast());
+            let v4 = _mm256_loadu_si256(src.add(i + 128).cast());
+            let v5 = _mm256_loadu_si256(src.add(i + 160).cast());
+            let v6 = _mm256_loadu_si256(src.add(i + 192).cast());
+            let v7 = _mm256_loadu_si256(src.add(i + 224).cast());
+            _mm256_stream_si256(dst.add(i).cast(), v0);
+            _mm256_stream_si256(dst.add(i + 32).cast(), v1);
+            _mm256_stream_si256(dst.add(i + 64).cast(), v2);
+            _mm256_stream_si256(dst.add(i + 96).cast(), v3);
+            _mm256_stream_si256(dst.add(i + 128).cast(), v4);
+            _mm256_stream_si256(dst.add(i + 160).cast(), v5);
+            _mm256_stream_si256(dst.add(i + 192).cast(), v6);
+            _mm256_stream_si256(dst.add(i + 224).cast(), v7);
+            i += 256;
+        }
+        while i + 64 <= len {
+            let v0 = _mm256_loadu_si256(src.add(i).cast());
+            let v1 = _mm256_loadu_si256(src.add(i + 32).cast());
+            _mm256_stream_si256(dst.add(i).cast(), v0);
+            _mm256_stream_si256(dst.add(i + 32).cast(), v1);
+            i += 64;
+        }
+        if i < len {
+            std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), len - i);
+        }
+        _mm_sfence();
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2")]
+unsafe fn copy_bytes_cached_avx2(src: *const u8, dst: *mut u8, len: usize) {
+    use std::arch::x86_64::*;
+    let head = (32 - ((dst as usize) & 31)) & 31;
+    let mut i = 0usize;
+    // SAFETY: caller verified non-overlapping readable `src` and writable `dst` of `len` bytes.
+    unsafe {
+        if head != 0 {
+            let n = head.min(len);
+            std::ptr::copy_nonoverlapping(src, dst, n);
+            i = n;
+        }
+        while i + 256 <= len {
+            let v0 = _mm256_loadu_si256(src.add(i).cast());
+            let v1 = _mm256_loadu_si256(src.add(i + 32).cast());
+            _mm256_store_si256(dst.add(i).cast(), v0);
+            _mm256_store_si256(dst.add(i + 32).cast(), v1);
+            let v2 = _mm256_loadu_si256(src.add(i + 64).cast());
+            let v3 = _mm256_loadu_si256(src.add(i + 96).cast());
+            _mm256_store_si256(dst.add(i + 64).cast(), v2);
+            _mm256_store_si256(dst.add(i + 96).cast(), v3);
+            let v4 = _mm256_loadu_si256(src.add(i + 128).cast());
+            let v5 = _mm256_loadu_si256(src.add(i + 160).cast());
+            _mm256_store_si256(dst.add(i + 128).cast(), v4);
+            _mm256_store_si256(dst.add(i + 160).cast(), v5);
+            let v6 = _mm256_loadu_si256(src.add(i + 192).cast());
+            let v7 = _mm256_loadu_si256(src.add(i + 224).cast());
+            _mm256_store_si256(dst.add(i + 192).cast(), v6);
+            _mm256_store_si256(dst.add(i + 224).cast(), v7);
+            i += 256;
+        }
+        while i + 32 <= len {
+            let v0 = _mm256_loadu_si256(src.add(i).cast());
+            _mm256_store_si256(dst.add(i).cast(), v0);
+            i += 32;
+        }
+        if i < len {
+            std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), len - i);
+        }
+    }
+}
+
+#[inline]
+fn copy_f32_slice(src: &[f32], dst: &mut [f32]) {
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    {
+        let bytes = std::mem::size_of_val(src);
+        if bytes >= 256 && std::arch::is_x86_feature_detected!("avx2") {
+            if crate::embedding::stream_output(bytes) {
+                // SAFETY: AVX2 detected; slices are equal-length and non-overlapping.
+                unsafe { copy_bytes_nt_avx2(src.as_ptr().cast(), dst.as_mut_ptr().cast(), bytes) };
+            } else {
+                // SAFETY: AVX2 detected; slices are equal-length and non-overlapping.
+                unsafe {
+                    copy_bytes_cached_avx2(src.as_ptr().cast(), dst.as_mut_ptr().cast(), bytes)
+                };
+            }
+            return;
+        }
+    }
+    dst.copy_from_slice(src);
+}
+
 impl MappingSpec {
     pub fn new(source: &Layout, destination: &Layout) -> Result<Self> {
         if source.shape() != destination.shape() {
@@ -184,7 +294,10 @@ impl MappingSpec {
                     *out += value;
                 }
             } else {
-                destination.data[y..y + spec.len].copy_from_slice(&source.data[x..x + spec.len]);
+                copy_f32_slice(
+                    &source.data[x..x + spec.len],
+                    &mut destination.data[y..y + spec.len],
+                );
             }
             return Ok(());
         }

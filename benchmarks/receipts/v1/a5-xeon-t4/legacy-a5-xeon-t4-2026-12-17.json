@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "a5-xeon-t4",
+  "run_id": "legacy-a5-xeon-t4-2026-12-17",
+  "measured_at": "2026-12-17T00:00:00Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "unrecorded-historical",
+  "protocol_id": "legacy-a5-xeon-t4",
+  "stratum": "Intel Xeon · AVX2 · 4 threads",
+  "boundary": "BF16 RMSNorm and MLP AdamW",
+  "source": "benchmarks/results/2026-12-17-a5-l4-confirm/a5_cpu_t4.json",
+  "source_sha256": "6916f81e179c9045d85421a50284dd97146986bad1601f7b302ac9ea9c02a60e",
+  "context": {
+    "timestamp_precision": "date",
+    "torch_version": "2.14.1+cpu",
+    "cuda_version": null,
+    "blocks": null,
+    "warmup": 15,
+    "iters": 60,
+    "suite": "A5 · BF16 CPU operators",
+    "comparison_label": "PyTorch",
+    "source_retained": false
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "bf16_rmsnorm_fwd_bwd",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 104.619,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 282.6250001817243,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch Inductor",
+          "precision": "as-recorded",
+          "latency": 277.4240001599537,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "bf16_mlp_adamw_step",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2353.97,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 11620.548999871971,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch Inductor",
+          "precision": "as-recorded",
+          "latency": 12303.591999625496,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

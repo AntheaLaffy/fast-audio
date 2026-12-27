@@ -7,6 +7,8 @@ export const localeTag = { en: 'en', zh: 'zh-CN', ja: 'ja' };
 export const ui = {
   home: words('Home', '首页', 'ホーム'),
   docs: words('Documentation', '文档', 'ドキュメント'),
+  library: words('Developer library', '开发者文库', '開発ライブラリー'),
+  docMenu: words('Docs menu', '文档目录', 'ドキュメント目次'),
   tutorials: words('Tutorials', '教程', 'チュートリアル'),
   benchmarks: words('Benchmarks', '性能基准', 'ベンチマーク'),
   start: words('Get started', '快速上手', 'はじめる'),

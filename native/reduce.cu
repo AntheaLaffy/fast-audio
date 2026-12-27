@@ -653,6 +653,20 @@ __global__ void reduce_block_split(ReduceDims d, const ReduceGroupAxis *groups, 
     if (d.reduction_rank == 1) {
         const int64_t step = axes[0].stride;
         uint64_t r = lane;
+        // A scalar reduction has only eight warps. Issue independent contiguous
+        // loads ahead of the ordered additions without splitting a lane's sum.
+        if (step == 1) {
+            constexpr int batch = 32;
+            for (; r + (batch - 1) * 256ULL < d.count; r += batch * 256ULL) {
+                float values[batch];
+                #pragma unroll
+                for (int j = 0; j < batch; ++j)
+                    values[j] = source[x + r + j * 256ULL];
+                #pragma unroll
+                for (int j = 0; j < batch; ++j)
+                    sum = __fadd_rn(sum, values[j]);
+            }
+        }
         for (; r + 768ULL < d.count; r += 1024ULL) {
             const float v0 = source[x + static_cast<int64_t>(r) * step];
             const float v1 = source[x + static_cast<int64_t>(r + 256ULL) * step];

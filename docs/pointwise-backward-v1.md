@@ -162,11 +162,11 @@ preparation, saved versions and composition of aliased forward inputs. CPU unary
 binary plans are actually shared across host threads; GPU element/warp/block grids
 reuse work across their maximum grid boundary.
 
-The [initial 496-case assessment](../benchmarks/results/2026-10-19-pointwise-backward-assessment.json)
+The initial 496-case assessment (historical raw artifact removed 2026-12-22)
 retains the complete producer `40c928e` evidence. Coverage review added 28 cases
 coupling signed/read-overlap upstream gradients with permuted/gapped gradient
 destinations, including both contraction tree sizes, and extended the Miri fixture.
-The [expanded assessment](../benchmarks/results/2026-10-19-pointwise-backward-layout-assessment.json)
+The expanded assessment (historical raw artifact removed 2026-12-22)
 verifies producer `50b16b8`: only the declared test/map files differ from the
 predecessor source inventory. Native implementation and numerical gates are unchanged.
 

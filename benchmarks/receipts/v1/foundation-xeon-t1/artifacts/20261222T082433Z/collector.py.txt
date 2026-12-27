@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Head-to-head strict-FP32 benchmark: fast-audio vs PyTorch (Eager, Inductor, CUDA Graph).
+
+Usage:
+    python tools/bench_foundation_vs_pytorch.py cpu [--binary PATH] [--out results.json]
+    python tools/bench_foundation_vs_pytorch.py cuda [--binary PATH] [--out results.json]
+"""
+import argparse
+import json
+import math
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.training_protocol import load_protocol
+from tools.training_torch_worker import configure_compiler, compiled_step, State
+
+
+def pattern(shape, seed, device="cpu"):
+    n = math.prod(shape)
+    vals = [(((i * 37 + seed * 19 + 5) % 29) - 14.0) / 32.0 for i in range(n)]
+    return torch.tensor(vals, dtype=torch.float32, device=device).reshape(shape)
+
+
+def time_torch_cpu(fn, warmup=6, iters=32):
+    for _ in range(warmup):
+        fn()
+    t0 = time.perf_counter_ns()
+    for _ in range(iters):
+        fn()
+    return (time.perf_counter_ns() - t0) / 1000.0 / iters
+
+
+def time_torch_cuda(fn, warmup=16, iters=64, use_graph=False):
+    if use_graph:
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for _ in range(4):
+                fn()
+        torch.cuda.current_stream().wait_stream(stream)
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            fn()
+        torch.cuda.synchronize()
+        run = g.replay
+    else:
+        run = fn
+    for _ in range(warmup):
+        run()
+    torch.cuda.synchronize()
+    s = torch.cuda.Event(enable_timing=True)
+    e = torch.cuda.Event(enable_timing=True)
+    t0 = time.perf_counter_ns()
+    s.record()
+    for _ in range(iters):
+        run()
+    e.record()
+    torch.cuda.synchronize()
+    wall_us = (time.perf_counter_ns() - t0) / 1000.0 / iters
+    device_us = s.elapsed_time(e) * 1000.0 / iters
+    return wall_us, device_us
+
+
+def bench_pytorch_cpu(filter_str=""):
+    torch.set_num_threads(1)
+
+
+    p = load_protocol()
+    out = {}
+    keep = lambda name: (not filter_str) or (filter_str in name)
+
+    # 1. training-v1 spectrum + waveform (Eager & Inductor)
+    for name, iters in [("spectrum-medium", 64), ("spectrum-large", 32), ("wave-multichannel", 32), ("wave-long", 32)]:
+        if not keep(name):
+            continue
+        case = next(c for c in p["cases"] if c["name"] == name)
+        st_e = State(case, "cpu", p["rate"], None)
+        eager_us = time_torch_cpu(st_e.run, warmup=4, iters=iters)
+        step = compiled_step(case, p["rate"])
+        comp = torch.compile(step, backend="inductor", mode="max-autotune-no-cudagraphs", fullgraph=True, dynamic=False)
+        st_c = State(case, "cpu", p["rate"], comp)
+        st_c.run_uncaptured()
+        st_c.reset()
+        ind_us = time_torch_cpu(st_c.run, warmup=4, iters=iters)
+        out[name] = {"eager_us": eager_us, "inductor_us": ind_us}
+
+    # 2. LayerNorm & RmsNorm fwd+bwd
+    for name, kind, shape, iters in [
+        ("norm-layernorm-256", "ln", [8, 128, 256], 64),
+        ("norm-rmsnorm-512", "rms", [4, 128, 512], 64),
+    ]:
+        if not keep(name):
+            continue
+        x = pattern(shape, 1)
+        dy = pattern(shape, 2)
+        def eager_fn():
+            xi = x.detach().requires_grad_(True)
+            y = F.layer_norm(xi, (shape[-1],), eps=1e-5) if kind == "ln" else xi * torch.rsqrt(xi.pow(2).mean(-1, keepdim=True) + 1e-5)
+            torch.autograd.grad(y, xi, dy)
+        def raw_step(xi, dyi):
+            def f(z):
+                return F.layer_norm(z, (shape[-1],), eps=1e-5) if kind == "ln" else z * torch.rsqrt(z.pow(2).mean(-1, keepdim=True) + 1e-5)
+            y, vjp = torch.func.vjp(f, xi)
+            return y, vjp(dyi)[0]
+        comp = torch.compile(raw_step, backend="inductor", mode="max-autotune-no-cudagraphs", fullgraph=True, dynamic=False)
+        comp(x, dy)
+        out[name] = {
+            "eager_us": time_torch_cpu(eager_fn, 6, iters),
+            "inductor_us": time_torch_cpu(lambda: comp(x, dy), 6, iters),
+        }
+
+    # 3. Softmax fwd+bwd
+    if keep("softmax-256"):
+        x = pattern([4, 8, 128, 128], 3)
+        dy = pattern([4, 8, 128, 128], 4)
+        def eager_fn():
+            xi = x.detach().requires_grad_(True)
+            y = F.softmax(xi, dim=-1)
+            torch.autograd.grad(y, xi, dy)
+        def raw_step(xi, dyi):
+            y, vjp = torch.func.vjp(lambda z: F.softmax(z, dim=-1), xi)
+            return y, vjp(dyi)[0]
+        comp = torch.compile(raw_step, backend="inductor", mode="max-autotune-no-cudagraphs", fullgraph=True, dynamic=False)
+        comp(x, dy)
+        out["softmax-256"] = {
+            "eager_us": time_torch_cpu(eager_fn, 4, 32),
+            "inductor_us": time_torch_cpu(lambda: comp(x, dy), 4, 32),
+        }
+
+    # 4. BMM linear fwd+bwd
+    if keep("bmm-linear"):
+        a = pattern([4, 128, 256], 5)
+        b = pattern([256, 256], 6)
+        dy = pattern([4, 128, 256], 7)
+        def eager_fn():
+            ai = a.detach().requires_grad_(True)
+            bi = b.detach().requires_grad_(True)
+            y = torch.matmul(ai, bi)
+            torch.autograd.grad(y, (ai, bi), dy)
+        def raw_step(ai, bi, dyi):
+            y, vjp = torch.func.vjp(torch.matmul, ai, bi)
+            return y, vjp(dyi)
+        comp = torch.compile(raw_step, backend="inductor", mode="max-autotune-no-cudagraphs", fullgraph=True, dynamic=False)
+        comp(a, b, dy)
+        out["bmm-linear"] = {
+            "eager_us": time_torch_cpu(eager_fn, 4, 24),
+            "inductor_us": time_torch_cpu(lambda: comp(a, b, dy), 4, 24),
+        }
+
+    # 5. SDPA causal fwd+bwd
+    if keep("sdpa-causal-t128-d64"):
+        q = pattern([2, 4, 128, 64], 8)
+        k = pattern([2, 4, 128, 64], 9)
+        v = pattern([2, 4, 128, 64], 10)
+        dy = pattern([2, 4, 128, 64], 11)
+        def eager_fn():
+            qi = q.detach().requires_grad_(True)
+            ki = k.detach().requires_grad_(True)
+            vi = v.detach().requires_grad_(True)
+            o = F.scaled_dot_product_attention(qi, ki, vi, is_causal=True)
+            torch.autograd.grad(o, (qi, ki, vi), dy)
+        def sdpa(q,k,v,dy):
+            def attention(q,k,v):
+                return F.scaled_dot_product_attention(q,k,v,is_causal=True)
+            y,back=torch.func.vjp(attention,q,k,v)
+            return y,back(dy)
+        cs=compile_full(sdpa)
+        torch.testing.assert_close(cs(q,k,v,dy),sdpa(q,k,v,dy),atol=2e-5,rtol=2e-5)
+        out["sdpa-causal-t128-d64"] = {"eager_us": time_torch_cpu(eager_fn,2,16),"inductor_us":time_torch_cpu(lambda:cs(q,k,v,dy),2,16)}
+
+    # 6. Full Audio Transformer Step + AdamW
+    if keep("audio-transformer-step-adamw"):
+        bs, t, h, d = 2, 64, 4, 32
+        dm = h * d
+        x = pattern([bs, t, dm], 1)
+        wq = pattern([dm, dm], 2).requires_grad_(True)
+        wk = pattern([dm, dm], 3).requires_grad_(True)
+        wv = pattern([dm, dm], 4).requires_grad_(True)
+        wo = pattern([dm, dm], 5).requires_grad_(True)
+        tgt = pattern([bs, t, dm], 6)
+        opt = torch.optim.AdamW([wq, wk, wv, wo], lr=1e-3, weight_decay=0.01)
+        def loss_fn(weights):
+            wq, wk, wv, wo = weights
+            xn = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + 1e-5)
+            q = (xn @ wq).reshape(bs, t, h, d).permute(0, 2, 1, 3)
+            k = (xn @ wk).reshape(bs, t, h, d).permute(0, 2, 1, 3)
+            v = (xn @ wv).reshape(bs, t, h, d).permute(0, 2, 1, 3)
+            attn = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            attn_c = F.silu(attn.permute(0, 2, 1, 3)).reshape(bs, t, dm)
+            res = attn_c @ wo + x
+            loss = (res - tgt).square().mean()
+            return loss
+        out["audio-transformer-step-adamw"]=models(loss_fn,[wq, wk, wv, wo])
+
+    # 7. Spectral-Vocoder U-Net Step + AdamW
+    if keep("spectral-vocoder-step-adamw"):
+        bs, samples = 2, 4096
+        wav = pattern([bs, samples], 1)
+        tgt = pattern([bs, samples], 2)
+        w_enc = pattern([16, 257, 3], 3).requires_grad_(True)
+        w_dec = pattern([16, 257, 4], 4).requires_grad_(True)
+        win = torch.hann_window(512, periodic=True)
+        opt = torch.optim.AdamW([w_enc, w_dec], lr=1e-3, weight_decay=0.01)
+        def loss_fn(weights):
+            w_enc, w_dec = weights
+            spec = torch.view_as_real(torch.stft(wav, 512, hop_length=128, window=win, center=True, return_complex=True))
+            # spec: [bs, 257, frames, 2]
+            re = spec[..., 0]
+            im = spec[..., 1]
+            re_pad = F.pad(re, (2, 0), mode="reflect")
+            enc = F.conv1d(re_pad, w_enc, stride=2)
+            act = F.silu(enc * torch.rsqrt(enc.pow(2).mean(-1, keepdim=True) + 1e-5))
+            dec = F.conv_transpose1d(act, w_dec, stride=2, padding=1)[..., : re.shape[-1]]
+            merged = torch.complex(dec, im)
+            recon = torch.istft(merged, 512, hop_length=128, window=win, center=True, length=samples)
+            loss = (recon - tgt).square().mean()
+            return loss
+        out["spectral-vocoder-step-adamw"]=models(loss_fn,[w_enc, w_dec])
+
+    return out
+
+
+def compile_full(fn):
+    return torch.compile(fn,backend="inductor",mode="max-autotune-no-cudagraphs",fullgraph=True,dynamic=False)
+
+def models(loss_fn,initial):
+    def step(p,m,v,t):
+        grads, loss=torch.func.grad_and_value(loss_fn)(p)
+        norm=torch.linalg.vector_norm(torch.stack([g.norm() for g in grads]))
+        scale=(1/(norm+1e-6)).clamp(max=1.)
+        t.add_(1)
+        for w,a,b,g in zip(p,m,v,grads):
+            g=g*scale
+            a.lerp_(g,0.1)
+            b.mul_(.999).addcmul_(g,g,value=.001)
+            w.mul_(.99999).sub_((.001/(1-.9**t))*a/(b.sqrt()/(1-.999**t).sqrt()+1e-8))
+        return loss
+    def fresh():
+        p=[w.detach().clone() for w in initial]
+        return p,[torch.zeros_like(w) for w in p],[torch.zeros_like(w) for w in p],torch.zeros((),dtype=torch.float64)
+    def eager(fused):
+        p=[w.detach().clone().requires_grad_() for w in initial]
+        opt=torch.optim.AdamW(p,lr=.001,weight_decay=.01,fused=fused)
+        def run():
+            opt.zero_grad(set_to_none=True)
+            loss=loss_fn(p)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(p,1.)
+            opt.step()
+            return loss.detach()
+        return run,p
+    compiled=compile_full(step)
+    args=fresh()
+    ref,weights=eager(False)
+    for i in range(3):
+        torch.testing.assert_close(compiled(*args),ref(),atol=2e-5,rtol=2e-5)
+        torch.testing.assert_close(args[0],weights,atol=2e-5,rtol=2e-5)
+    args=fresh()
+    return dict(eager_us=time_torch_cpu(eager(False)[0],2,16),fused_eager_us=time_torch_cpu(eager(True)[0],2,16),inductor_us=time_torch_cpu(lambda:compiled(*args),2,16))
+
+import statistics,os
+torch.set_num_interop_threads(1)
+torch.set_num_threads(1)
+torch.set_float32_matmul_precision("highest")
+print(configure_compiler(),torch.__version__,os.sched_getaffinity(0))
+for key in ['sdpa','audio-transformer','spectral-vocoder']:
+    print(key,bench_pytorch_cpu(key))
+print("warm",bench_pytorch_cpu())
+def native():
+    return {r['name']:r['wall_us'] for r in json.loads(subprocess.check_output(['target/release/examples/audio-foundation-bench','--device','cpu']))['results']}
+blocks=[]
+for i in range(5):
+    if i%2:
+        pt=bench_pytorch_cpu()
+        fa=native()
+    else:
+        fa=native()
+        pt=bench_pytorch_cpu()
+    blocks.append(dict(fa=fa,pt=pt))
+    print(i,fa,pt)
+    Path('/content/blocks.json').write_text(json.dumps(blocks,indent=2))

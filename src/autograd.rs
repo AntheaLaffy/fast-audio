@@ -23,12 +23,14 @@ pub(crate) mod host;
 mod prepare;
 #[cfg(test)]
 mod tests;
+pub(crate) mod typed_host;
 mod update;
 
 use crate::{
-    BinaryOp, BmmSpec, CatSpec, CenteredStftSpec, Conv1dSpec, Conv2dSpec, ConvTranspose1dSpec,
-    Layout, NormKind, NormSpec, PadMode, PadSpec, ReadGuard, ReduceOp, ReduceSpec, Result,
-    RopeSpec, SdpaSpec, Shape, Shared, SoftmaxKind, SoftmaxSpec, StftSpec, Tensor, Trackable,
+    BinaryOp, BmmSpec, CastSpec, CatSpec, CenteredStftSpec, Conv1dSpec, Conv2dSpec,
+    ConvTranspose1dSpec, DType, EmbeddingSpec, GatherSpec, IndexSelectSpec, Layout, NormKind,
+    NormSpec, PadMode, PadSpec, ReadGuard, ReduceOp, ReduceSpec, Result, RopeSpec, ScatterAddSpec,
+    SdpaSpec, Shape, Shared, SoftmaxKind, SoftmaxSpec, StftSpec, Tensor, Trackable, TypedTensor,
     UnaryOp, error::invalid,
 };
 use std::sync::{
@@ -53,6 +55,11 @@ pub(crate) enum Operation {
     Conv2d(Conv2dSpec),
     ConvTranspose1d(ConvTranspose1dSpec),
     ConvTranspose2d(Conv2dSpec),
+    ComplexConj,
+    ComplexBinary(crate::ComplexBinaryOp),
+    ComplexAbs {
+        eps: f32,
+    },
     Stft {
         spec: StftSpec,
         window: Option<Arc<[f32]>>,
@@ -72,6 +79,11 @@ pub(crate) enum Operation {
     Rope(RopeSpec),
     Pad(PadSpec),
     Cat(CatSpec),
+    Cast(CastSpec),
+    Embedding(EmbeddingSpec),
+    IndexSelect(IndexSelectSpec),
+    Gather(GatherSpec),
+    ScatterAdd(ScatterAddSpec),
 }
 pub(crate) enum Kind {
     Leaf,
@@ -83,6 +95,7 @@ pub(crate) enum Kind {
 }
 pub(crate) struct Definition {
     pub layout: Arc<Layout>,
+    pub dtype: DType,
     pub root: usize,
     pub requires_grad: bool,
     pub kind: Kind,
@@ -117,6 +130,9 @@ impl Program {
     }
     pub fn shape(&self, value: Value) -> Result<&Shape> {
         Ok(self.layout(value)?.shape())
+    }
+    pub fn dtype(&self, value: Value) -> Result<DType> {
+        Ok(self.0.values[self.index(value)?].dtype)
     }
     pub fn requires_grad(&self, value: Value) -> Result<bool> {
         Ok(self.0.values[self.index(value)?].requires_grad)
@@ -166,12 +182,49 @@ impl Builder {
     pub fn shape(&self, value: Value) -> Result<&Shape> {
         Ok(self.layout(value)?.shape())
     }
+    pub fn dtype(&self, value: Value) -> Result<DType> {
+        Ok(self.values[self.index(value)?].dtype)
+    }
+    fn same_dtype(&self, a: usize, b: usize, op: &str) -> Result<DType> {
+        let da = self.values[a].dtype;
+        let db = self.values[b].dtype;
+        if da != db {
+            return Err(invalid(format!(
+                "training {op} requires matching operand dtypes ({da:?} vs {db:?}); insert an explicit cast"
+            )));
+        }
+        Ok(da)
+    }
+    fn require_f32(&self, a: usize, op: &str) -> Result<DType> {
+        let da = self.values[a].dtype;
+        if da != DType::F32 {
+            return Err(invalid(format!(
+                "training {op} requires DType::F32 input (got {da:?}); insert an explicit cast"
+            )));
+        }
+        Ok(da)
+    }
     pub fn leaf(&mut self, shape: impl AsRef<[usize]>, requires_grad: bool) -> Result<Value> {
+        self.leaf_typed(shape, DType::F32, requires_grad)
+    }
+    /// Declare a typed differentiable leaf (`F32`, `Bf16`, `F16`, or `Complex64`).
+    pub fn leaf_typed(
+        &mut self,
+        shape: impl AsRef<[usize]>,
+        dtype: DType,
+        requires_grad: bool,
+    ) -> Result<Value> {
+        if !dtype.is_float() && !dtype.is_complex() {
+            return Err(invalid(
+                "training leaf_typed requires F32, Bf16, F16, or Complex64",
+            ));
+        }
         let layout = Arc::new(Layout::contiguous(shape)?);
         let index = self.values.len();
         let value = self.value(index);
         self.values.push(Definition {
             layout,
+            dtype,
             root: index,
             requires_grad,
             kind: Kind::Leaf,
@@ -179,20 +232,87 @@ impl Builder {
         self.leaves.push(value);
         Ok(value)
     }
+
+    /// Declare a differentiable Complex64 leaf.
+    pub fn complex_leaf(
+        &mut self,
+        shape: impl AsRef<[usize]>,
+        requires_grad: bool,
+    ) -> Result<Value> {
+        self.leaf_typed(shape, DType::Complex64, requires_grad)
+    }
+
+    fn auxiliary_leaf(&mut self, shape: impl AsRef<[usize]>, dtype: DType) -> Result<Value> {
+        if !dtype.is_auxiliary() {
+            return Err(invalid("auxiliary leaves require I64, U32, or Bool dtype"));
+        }
+        let layout = Arc::new(Layout::contiguous(shape)?);
+        let index = self.values.len();
+        let value = self.value(index);
+        self.values.push(Definition {
+            layout,
+            dtype,
+            root: index,
+            requires_grad: false,
+            kind: Kind::Leaf,
+        });
+        self.leaves.push(value);
+        Ok(value)
+    }
+
+    /// Declare a non-differentiable signed index input for gather, embedding, or loss targets.
+    pub fn index_input(&mut self, shape: impl AsRef<[usize]>) -> Result<Value> {
+        self.auxiliary_leaf(shape, DType::I64)
+    }
+
+    /// Declare a non-differentiable boolean mask input.
+    pub fn mask_input(&mut self, shape: impl AsRef<[usize]>) -> Result<Value> {
+        self.auxiliary_leaf(shape, DType::Bool)
+    }
+
+    /// Declare a non-differentiable unsigned codebook/index input.
+    pub fn u32_input(&mut self, shape: impl AsRef<[usize]>) -> Result<Value> {
+        self.auxiliary_leaf(shape, DType::U32)
+    }
+    /// Explicit floating-point cast between `F32`, `Bf16`, and `F16` (no implicit casts occur).
+    pub fn cast(&mut self, input: Value, dst: DType) -> Result<Value> {
+        let i = self.index(input)?;
+        let spec = CastSpec::new(self.values[i].dtype, dst)?;
+        let shape = self.values[i].layout.shape().dims().to_vec();
+        self.compute(Operation::Cast(spec), [Some(i), None], &shape, dst)
+    }
     fn compute(
         &mut self,
         operation: Operation,
         inputs: [Option<usize>; 2],
         shape: &[usize],
+        dtype: DType,
     ) -> Result<Value> {
-        self.compute3(operation, [inputs[0], inputs[1], None], shape)
+        self.compute3(operation, [inputs[0], inputs[1], None], shape, dtype)
     }
     fn compute3(
         &mut self,
         operation: Operation,
         inputs: [Option<usize>; 3],
         shape: &[usize],
+        dtype: DType,
     ) -> Result<Value> {
+        if !matches!(
+            operation,
+            Operation::ComplexConj
+                | Operation::ComplexBinary(_)
+                | Operation::ComplexAbs { .. }
+                | Operation::Embedding(_)
+                | Operation::IndexSelect(_)
+                | Operation::Gather(_)
+                | Operation::ScatterAdd(_)
+        ) && inputs
+            .iter()
+            .flatten()
+            .any(|&i| !self.values[i].dtype.is_float())
+        {
+            return Err(invalid("real arithmetic requires floating-point inputs"));
+        }
         let layout = Arc::new(Layout::contiguous(shape)?);
         let requires_grad = inputs
             .into_iter()
@@ -201,6 +321,7 @@ impl Builder {
         let index = self.values.len();
         self.values.push(Definition {
             layout,
+            dtype,
             root: index,
             requires_grad,
             kind: Kind::Compute { operation, inputs },
@@ -209,15 +330,79 @@ impl Builder {
     }
     pub fn unary(&mut self, operation: UnaryOp, input: Value) -> Result<Value> {
         let i = self.index(input)?;
+        let dtype = self.values[i].dtype;
         let shape = self.values[i].layout.shape().dims().to_vec();
-        self.compute(Operation::Unary(operation), [Some(i), None], &shape)
+        self.compute(Operation::Unary(operation), [Some(i), None], &shape, dtype)
     }
     pub fn binary(&mut self, operation: BinaryOp, left: Value, right: Value) -> Result<Value> {
         let a = self.index(left)?;
         let b = self.index(right)?;
+        let dtype = self.same_dtype(a, b, "binary")?;
         let shape =
             crate::pointwise::broadcast_dims(&[&self.values[a].layout, &self.values[b].layout])?;
-        self.compute(Operation::Binary(operation), [Some(a), Some(b)], &shape)
+        self.compute(
+            Operation::Binary(operation),
+            [Some(a), Some(b)],
+            &shape,
+            dtype,
+        )
+    }
+
+    /// Elementwise complex conjugation. Complex gradients use the real Euclidean adjoint.
+    pub fn complex_conj(&mut self, input: Value) -> Result<Value> {
+        let i = self.index(input)?;
+        if self.values[i].dtype != DType::Complex64 {
+            return Err(invalid("complex_conj requires a Complex64 input"));
+        }
+        let shape = self.values[i].layout.shape().dims().to_vec();
+        self.compute(
+            Operation::ComplexConj,
+            [Some(i), None],
+            &shape,
+            DType::Complex64,
+        )
+    }
+
+    /// Broadcasted elementwise complex arithmetic.
+    pub fn complex_binary(
+        &mut self,
+        operation: crate::ComplexBinaryOp,
+        left: Value,
+        right: Value,
+    ) -> Result<Value> {
+        let a = self.index(left)?;
+        let b = self.index(right)?;
+        if self.values[a].dtype != DType::Complex64 || self.values[b].dtype != DType::Complex64 {
+            return Err(invalid("complex_binary requires Complex64 operands"));
+        }
+        let shape =
+            crate::pointwise::broadcast_dims(&[&self.values[a].layout, &self.values[b].layout])?;
+        self.compute(
+            Operation::ComplexBinary(operation),
+            [Some(a), Some(b)],
+            &shape,
+            DType::Complex64,
+        )
+    }
+
+    /// Epsilon-stabilized magnitude of a Complex64 tensor, returning FP32 values.
+    pub fn complex_abs(&mut self, input: Value, eps: f32) -> Result<Value> {
+        let i = self.index(input)?;
+        if self.values[i].dtype != DType::Complex64 {
+            return Err(invalid("complex_abs requires a Complex64 input"));
+        }
+        if !eps.is_finite() || eps < 0.0 {
+            return Err(invalid(
+                "complex_abs epsilon must be finite and nonnegative",
+            ));
+        }
+        let shape = self.values[i].layout.shape().dims().to_vec();
+        self.compute(
+            Operation::ComplexAbs { eps },
+            [Some(i), None],
+            &shape,
+            DType::F32,
+        )
     }
     pub fn reduce(
         &mut self,
@@ -227,13 +412,15 @@ impl Builder {
         keep_dims: bool,
     ) -> Result<Value> {
         let i = self.index(input)?;
+        let dtype = self.values[i].dtype;
         let spec = ReduceSpec::new(operation, self.values[i].layout.shape(), axes, keep_dims)?;
         let shape = spec.output_shape().dims().to_vec();
-        self.compute(Operation::Reduce(spec), [Some(i), None], &shape)
+        self.compute(Operation::Reduce(spec), [Some(i), None], &shape, dtype)
     }
     pub fn matmul(&mut self, left: Value, right: Value) -> Result<Value> {
         let a = self.index(left)?;
         let b = self.index(right)?;
+        let dtype = self.same_dtype(a, b, "matmul")?;
         let &[m, k] = self.values[a].layout.shape().dims() else {
             return Err(invalid("training matmul left must be rank two"));
         };
@@ -243,7 +430,7 @@ impl Builder {
         if k != bk {
             return Err(invalid("training matmul contraction differs"));
         }
-        self.compute(Operation::Matmul, [Some(a), Some(b)], &[m, n])
+        self.compute(Operation::Matmul, [Some(a), Some(b)], &[m, n], dtype)
     }
     pub fn conv1d(
         &mut self,
@@ -256,6 +443,7 @@ impl Builder {
     ) -> Result<Value> {
         let a = self.index(input)?;
         let b = self.index(weight)?;
+        let dtype = self.same_dtype(a, b, "conv1d")?;
         let &[batch, in_channels, input_len] = self.values[a].layout.shape().dims() else {
             return Err(invalid("training conv1d input must be rank three"));
         };
@@ -281,7 +469,7 @@ impl Builder {
             groups,
         };
         let shape = spec.output_shape()?;
-        self.compute(Operation::Conv1d(spec), [Some(a), Some(b)], &shape)
+        self.compute(Operation::Conv1d(spec), [Some(a), Some(b)], &shape, dtype)
     }
     pub fn conv2d(
         &mut self,
@@ -294,6 +482,7 @@ impl Builder {
     ) -> Result<Value> {
         let a = self.index(input)?;
         let b = self.index(weight)?;
+        let dtype = self.same_dtype(a, b, "conv2d")?;
         let &[batch, in_channels, ih, iw] = self.values[a].layout.shape().dims() else {
             return Err(invalid("training conv2d input must be rank four"));
         };
@@ -321,7 +510,7 @@ impl Builder {
             output_padding: [0, 0],
         };
         let shape = spec.output_shape()?;
-        self.compute(Operation::Conv2d(spec), [Some(a), Some(b)], &shape)
+        self.compute(Operation::Conv2d(spec), [Some(a), Some(b)], &shape, dtype)
     }
     /// Unnormalized one-sided STFT with optional snapshotted length-`fft_size` window.
     pub fn stft(
@@ -332,6 +521,7 @@ impl Builder {
         window: Option<&Tensor>,
     ) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.require_f32(a, "STFT")?;
         let &[batch, input_len] = self.values[a].layout.shape().dims() else {
             return Err(invalid(
                 "training STFT input must be rank two [batch, samples]",
@@ -348,7 +538,12 @@ impl Builder {
             Some(w) => Some(Arc::<[f32]>::from(spec.checked_window(w)?)),
             None => None,
         };
-        self.compute(Operation::Stft { spec, window }, [Some(a), None], &shape)
+        self.compute(
+            Operation::Stft { spec, window },
+            [Some(a), None],
+            &shape,
+            dtype,
+        )
     }
     /// Reflect-centered one-sided STFT with optional snapshotted length-`fft_size` window.
     pub fn centered_stft(
@@ -359,6 +554,7 @@ impl Builder {
         window: Option<&Tensor>,
     ) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.require_f32(a, "centered STFT")?;
         let &[batch, input_len] = self.values[a].layout.shape().dims() else {
             return Err(invalid(
                 "training centered STFT input must be rank two [batch, samples]",
@@ -380,6 +576,7 @@ impl Builder {
             Operation::CenteredStft { spec, window },
             [Some(a), None],
             &shape,
+            dtype,
         )
     }
     /// Reflect-centered inverse STFT with NOLA validation and optional snapshotted window.
@@ -392,6 +589,7 @@ impl Builder {
         window: Option<&Tensor>,
     ) -> Result<Value> {
         let a = self.index(spectrum)?;
+        let dtype = self.require_f32(a, "iSTFT")?;
         let &[batch, frames, bins, pair] = self.values[a].layout.shape().dims() else {
             return Err(invalid(
                 "training iSTFT spectrum must be rank four [batch, frames, bins, 2]",
@@ -414,11 +612,17 @@ impl Builder {
         spec.normalization(&coeffs)?;
         let window = window.map(|_| Arc::<[f32]>::from(coeffs));
         let shape = spec.input_shape();
-        self.compute(Operation::Istft { spec, window }, [Some(a), None], &shape)
+        self.compute(
+            Operation::Istft { spec, window },
+            [Some(a), None],
+            &shape,
+            dtype,
+        )
     }
     /// Parameter-free LayerNorm over the last `normalized_dims` axes.
     pub fn layer_norm(&mut self, input: Value, normalized_dims: usize, eps: f32) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
         let spec = NormSpec::new(
             NormKind::LayerNorm,
             self.values[a].layout.shape(),
@@ -426,11 +630,12 @@ impl Builder {
             eps,
         )?;
         let shape = spec.shape().dims().to_vec();
-        self.compute(Operation::Norm(spec), [Some(a), None], &shape)
+        self.compute(Operation::Norm(spec), [Some(a), None], &shape, dtype)
     }
     /// Parameter-free RmsNorm over the last `normalized_dims` axes.
     pub fn rms_norm(&mut self, input: Value, normalized_dims: usize, eps: f32) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
         let spec = NormSpec::new(
             NormKind::RmsNorm,
             self.values[a].layout.shape(),
@@ -438,7 +643,7 @@ impl Builder {
             eps,
         )?;
         let shape = spec.shape().dims().to_vec();
-        self.compute(Operation::Norm(spec), [Some(a), None], &shape)
+        self.compute(Operation::Norm(spec), [Some(a), None], &shape, dtype)
     }
     /// Parameter-free GroupNorm over `[N, C, ...]` split into `num_groups` channel groups.
     pub fn group_norm(&mut self, input: Value, num_groups: usize, eps: f32) -> Result<Value> {
@@ -461,24 +666,27 @@ impl Builder {
     /// Numerically stable Softmax along `axis`.
     pub fn softmax(&mut self, input: Value, axis: usize) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
         let spec = SoftmaxSpec::new(SoftmaxKind::Softmax, self.values[a].layout.shape(), axis)?;
         let shape = spec.shape().dims().to_vec();
-        self.compute(Operation::Softmax(spec), [Some(a), None], &shape)
+        self.compute(Operation::Softmax(spec), [Some(a), None], &shape, dtype)
     }
     /// Numerically stable LogSoftmax along `axis`.
     pub fn log_softmax(&mut self, input: Value, axis: usize) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
         let spec = SoftmaxSpec::new(SoftmaxKind::LogSoftmax, self.values[a].layout.shape(), axis)?;
         let shape = spec.shape().dims().to_vec();
-        self.compute(Operation::Softmax(spec), [Some(a), None], &shape)
+        self.compute(Operation::Softmax(spec), [Some(a), None], &shape, dtype)
     }
     /// Arbitrary-rank (`rank >= 2`) broadcast batched matrix multiplication (`left @ right`).
     pub fn bmm(&mut self, left: Value, right: Value) -> Result<Value> {
         let a = self.index(left)?;
         let b = self.index(right)?;
+        let dtype = self.same_dtype(a, b, "bmm")?;
         let spec = BmmSpec::new(self.values[a].layout.shape(), self.values[b].layout.shape())?;
         let shape = spec.output_shape().dims().to_vec();
-        self.compute(Operation::Bmm(spec), [Some(a), Some(b)], &shape)
+        self.compute(Operation::Bmm(spec), [Some(a), Some(b)], &shape, dtype)
     }
     /// Fused Flash-style Scaled Dot-Product Attention (`Q: [B,H,Tq,D]`, `K,V: [B,H_kv,Tk,D]`).
     pub fn sdpa(
@@ -492,6 +700,8 @@ impl Builder {
         let iq = self.index(query)?;
         let ik = self.index(key)?;
         let iv = self.index(value)?;
+        let dtype = self.same_dtype(iq, ik, "sdpa")?;
+        self.same_dtype(iq, iv, "sdpa")?;
         let &[bq, hq, tq, dq] = self.values[iq].layout.shape().dims() else {
             return Err(invalid(
                 "training sdpa query must be rank four [B, H, Tq, D]",
@@ -516,6 +726,7 @@ impl Builder {
             Operation::Sdpa(spec),
             [Some(iq), Some(ik), Some(iv)],
             &shape,
+            dtype,
         )
     }
     /// Differentiable 4D Rotary Positional Embedding (`RoPE`, half-split layout).
@@ -528,6 +739,7 @@ impl Builder {
         position_offset: usize,
     ) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
         let spec = RopeSpec::new(
             self.values[a].layout.shape(),
             seq_axis,
@@ -536,7 +748,7 @@ impl Builder {
             position_offset,
         )?;
         let shape = spec.shape().dims().to_vec();
-        self.compute(Operation::Rope(spec), [Some(a), None], &shape)
+        self.compute(Operation::Rope(spec), [Some(a), None], &shape, dtype)
     }
     /// Differentiable 1D transposed convolution (`X: [N,C_in,L]`, `W: [C_in,C_out/g,K]`).
     #[allow(clippy::too_many_arguments)]
@@ -552,6 +764,7 @@ impl Builder {
     ) -> Result<Value> {
         let a = self.index(input)?;
         let b = self.index(weight)?;
+        let dtype = self.same_dtype(a, b, "conv_transpose1d")?;
         let &[batch, in_channels, input_len] = self.values[a].layout.shape().dims() else {
             return Err(invalid(
                 "training conv_transpose1d input must be rank three",
@@ -581,7 +794,12 @@ impl Builder {
             groups,
         };
         let shape = spec.output_shape()?;
-        self.compute(Operation::ConvTranspose1d(spec), [Some(a), Some(b)], &shape)
+        self.compute(
+            Operation::ConvTranspose1d(spec),
+            [Some(a), Some(b)],
+            &shape,
+            dtype,
+        )
     }
     /// Differentiable 2D transposed convolution (`X: [N,C_in,H,W]`, `W: [C_in,C_out/g,Kh,Kw]`).
     #[allow(clippy::too_many_arguments)]
@@ -597,6 +815,7 @@ impl Builder {
     ) -> Result<Value> {
         let a = self.index(input)?;
         let b = self.index(weight)?;
+        let dtype = self.same_dtype(a, b, "conv_transpose2d")?;
         let &[batch, in_channels, ih, iw] = self.values[a].layout.shape().dims() else {
             return Err(invalid("training conv_transpose2d input must be rank four"));
         };
@@ -625,26 +844,33 @@ impl Builder {
             output_padding,
         };
         let shape = spec.output_shape()?;
-        self.compute(Operation::ConvTranspose2d(spec), [Some(a), Some(b)], &shape)
+        self.compute(
+            Operation::ConvTranspose2d(spec),
+            [Some(a), Some(b)],
+            &shape,
+            dtype,
+        )
     }
     /// Differentiable per-axis `Pad` (`Constant`, `Reflect`, or `Replicate`).
     pub fn pad(&mut self, input: Value, pads: &[(usize, usize)], mode: PadMode) -> Result<Value> {
         let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
         let spec = PadSpec::new(self.values[a].layout.shape(), pads, mode)?;
         let shape = spec.output_shape().dims().to_vec();
-        self.compute(Operation::Pad(spec), [Some(a), None], &shape)
+        self.compute(Operation::Pad(spec), [Some(a), None], &shape, dtype)
     }
     /// Differentiable binary concatenation along `axis`.
     pub fn cat(&mut self, left: Value, right: Value, axis: usize) -> Result<Value> {
         let a = self.index(left)?;
         let b = self.index(right)?;
+        let dtype = self.same_dtype(a, b, "cat")?;
         let spec = CatSpec::new(
             self.values[a].layout.shape(),
             self.values[b].layout.shape(),
             axis,
         )?;
         let shape = spec.output_shape().dims().to_vec();
-        self.compute(Operation::Cat(spec), [Some(a), Some(b)], &shape)
+        self.compute(Operation::Cat(spec), [Some(a), Some(b)], &shape, dtype)
     }
     /// Convenience multi-tensor concatenation chaining `cat` along `axis`.
     pub fn cat_all(&mut self, inputs: &[Value], axis: usize) -> Result<Value> {
@@ -657,12 +883,165 @@ impl Builder {
         }
         Ok(acc)
     }
+    /// Differentiable token/codebook `Embedding` lookup (`table[V, D]`, `indices[...] -> [..., D]`).
+    ///
+    /// Supports `F32`, `Bf16`, and `F16` tables indexed by `I64` (`index_input`) or `U32`
+    /// (`u32_input`) auxiliary leaves with optional `padding_idx` excluded from `dTable`.
+    pub fn embedding(
+        &mut self,
+        table: Value,
+        indices: Value,
+        padding_idx: Option<i64>,
+    ) -> Result<Value> {
+        let t = self.index(table)?;
+        let idx = self.index(indices)?;
+        let dtype = self.values[t].dtype;
+        if !dtype.is_float() {
+            return Err(invalid("embedding table must have floating-point dtype"));
+        }
+        if !matches!(self.values[idx].dtype, DType::I64 | DType::U32) {
+            return Err(invalid("embedding indices must have I64 or U32 dtype"));
+        }
+        let &[vocab_size, embed_dim] = self.values[t].layout.shape().dims() else {
+            return Err(invalid(
+                "embedding table must be rank two [vocab_size, embed_dim]",
+            ));
+        };
+        let spec = EmbeddingSpec::new(
+            vocab_size,
+            embed_dim,
+            self.values[idx].layout.shape(),
+            padding_idx,
+        )?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute(
+            Operation::Embedding(spec),
+            [Some(t), Some(idx)],
+            &shape,
+            dtype,
+        )
+    }
+    /// Differentiable 1D slice selection along `axis` (`input[...S...]`, `indices[K]` -> `[...K...]`).
+    pub fn index_select(&mut self, input: Value, axis: usize, indices: Value) -> Result<Value> {
+        let x = self.index(input)?;
+        let idx = self.index(indices)?;
+        let dtype = self.values[x].dtype;
+        if !dtype.is_float() {
+            return Err(invalid("index_select input must have floating-point dtype"));
+        }
+        if !matches!(self.values[idx].dtype, DType::I64 | DType::U32) {
+            return Err(invalid("index_select indices must have I64 or U32 dtype"));
+        }
+        let &[num_indices] = self.values[idx].layout.shape().dims() else {
+            return Err(invalid("index_select indices must be rank one [K]"));
+        };
+        let spec = IndexSelectSpec::new(self.values[x].layout.shape(), axis, num_indices)?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute(
+            Operation::IndexSelect(spec),
+            [Some(x), Some(idx)],
+            &shape,
+            dtype,
+        )
+    }
+    /// Differentiable arbitrary-axis `Gather` (`out[i] = input[...index[i]...]`).
+    pub fn gather(&mut self, input: Value, axis: usize, indices: Value) -> Result<Value> {
+        let x = self.index(input)?;
+        let idx = self.index(indices)?;
+        let dtype = self.values[x].dtype;
+        if !dtype.is_float() {
+            return Err(invalid("gather input must have floating-point dtype"));
+        }
+        if !matches!(self.values[idx].dtype, DType::I64 | DType::U32) {
+            return Err(invalid("gather indices must have I64 or U32 dtype"));
+        }
+        let spec = GatherSpec::new(
+            self.values[x].layout.shape(),
+            axis,
+            self.values[idx].layout.shape(),
+        )?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute(Operation::Gather(spec), [Some(x), Some(idx)], &shape, dtype)
+    }
+    /// Differentiable deterministic arbitrary-axis `ScatterAdd` onto an explicit differentiable `base`.
+    pub fn scatter_add(
+        &mut self,
+        base: Value,
+        axis: usize,
+        indices: Value,
+        src: Value,
+    ) -> Result<Value> {
+        let b = self.index(base)?;
+        let idx = self.index(indices)?;
+        let s = self.index(src)?;
+        let dtype = self.same_dtype(b, s, "scatter_add")?;
+        if !dtype.is_float() {
+            return Err(invalid(
+                "scatter_add base and src must have floating-point dtype",
+            ));
+        }
+        if !matches!(self.values[idx].dtype, DType::I64 | DType::U32) {
+            return Err(invalid("scatter_add indices must have I64 or U32 dtype"));
+        }
+        if self.values[s].layout.shape() != self.values[idx].layout.shape() {
+            return Err(invalid("scatter_add src and indices shapes must match"));
+        }
+        let spec = ScatterAddSpec::new(
+            self.values[b].layout.shape(),
+            axis,
+            self.values[idx].layout.shape(),
+        )?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute3(
+            Operation::ScatterAdd(spec),
+            [Some(s), Some(idx), Some(b)],
+            &shape,
+            dtype,
+        )
+    }
+    /// Differentiable deterministic arbitrary-axis `ScatterAdd` starting from zeros.
+    pub fn scatter_add_zeros(
+        &mut self,
+        output_shape: impl AsRef<[usize]>,
+        axis: usize,
+        indices: Value,
+        src: Value,
+    ) -> Result<Value> {
+        let idx = self.index(indices)?;
+        let s = self.index(src)?;
+        let dtype = self.values[s].dtype;
+        if !dtype.is_float() {
+            return Err(invalid(
+                "scatter_add_zeros src must have floating-point dtype",
+            ));
+        }
+        if !matches!(self.values[idx].dtype, DType::I64 | DType::U32) {
+            return Err(invalid(
+                "scatter_add_zeros indices must have I64 or U32 dtype",
+            ));
+        }
+        if self.values[s].layout.shape() != self.values[idx].layout.shape() {
+            return Err(invalid(
+                "scatter_add_zeros src and indices shapes must match",
+            ));
+        }
+        let out_shape = Shape::new(output_shape)?;
+        let spec = ScatterAddSpec::new(&out_shape, axis, self.values[idx].layout.shape())?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute3(
+            Operation::ScatterAdd(spec),
+            [Some(s), Some(idx), None],
+            &shape,
+            dtype,
+        )
+    }
     fn alias(&mut self, input: Value, layout: Layout, detach: bool) -> Result<Value> {
         let i = self.index(input)?;
         let source = &self.values[i];
         layout.validate_storage(self.values[source.root].layout.shape().len())?;
         let definition = Definition {
             layout: Arc::new(layout),
+            dtype: source.dtype,
             root: source.root,
             requires_grad: source.requires_grad && !detach,
             kind: Kind::Alias(i),
@@ -845,9 +1224,20 @@ impl ReadValue<'_, Tensor> {
         self.storage.view(self.layout)
     }
 }
+impl ReadValue<'_, TypedTensor> {
+    pub fn view(&self) -> Result<crate::TypedView<'_>> {
+        self.storage.view(self.layout)
+    }
+}
 #[cfg(feature = "cuda")]
 impl ReadValue<'_, crate::cuda::DeviceTensor> {
     pub fn view(&self) -> Result<crate::cuda::DeviceView<'_>> {
+        self.storage.view(self.layout)
+    }
+}
+#[cfg(feature = "cuda")]
+impl ReadValue<'_, crate::cuda::DeviceTypedTensor> {
+    pub fn view(&self) -> Result<crate::cuda::DeviceTypedView<'_>> {
         self.storage.view(self.layout)
     }
 }

@@ -119,11 +119,11 @@ gate remains unchanged; the diagnostic does not convert it into a successful res
 
 ### Evidence and recovery
 
-- [Intel raw screen](../benchmarks/results/2026-10-17-mapped-access-screen-intel/comparison.json).
-- [Preserved NVIDIA failure](../benchmarks/results/2026-10-17-mapped-access-screen-nvidia/comparison.json).
-- [Correctness-only repeatability probe](../benchmarks/results/2026-10-17-mapped-access-repeatability-nvidia/probe.json).
-- [CPU complete validation](../benchmarks/results/2026-10-17-mapped-access-mkl-validation/validation.json)
-  and [GPU complete validation](../benchmarks/results/2026-10-17-mapped-access-cudnn-validation/validation.json).
+- Intel raw screen (historical raw artifact removed 2026-12-22).
+- Preserved NVIDIA failure (historical raw artifact removed 2026-12-22).
+- Correctness-only repeatability probe (historical raw artifact removed 2026-12-22).
+- CPU complete validation (historical raw artifact removed 2026-12-22)
+  and GPU complete validation (historical raw artifact removed 2026-12-22).
 
 All candidate/control source archives verify; both compressed binary pairs recover
 their exact measured SHA-256. Restored candidate snapshots rebuild offline and pass

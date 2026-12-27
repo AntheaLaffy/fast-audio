@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "id": "a3-rtx4090",
+  "run_id": "20261227T070225547762Z",
+  "measured_at": "2026-12-27T07:02:25.547762Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "c6c0758+worktree",
+  "protocol_id": "a3-v1",
+  "stratum": "NVIDIA GeForce RTX 4090",
+  "boundary": "BF16 1D/2D and transposed convolutions (inference and training)",
+  "source": "benchmarks/results/2026-12-27-debt-closeout/a3_rtx4090.json",
+  "source_sha256": "451d2c239c4a45fb9515ba93ca8ad4f32914fbc13adc4cbc1d1f14c1bc109497",
+  "context": {
+    "suite": "A3 · cuDNN TC Conv",
+    "device_class": "cuda",
+    "source_retained": false,
+    "torch_version": "2.12.1+cu130",
+    "cuda_version": "13.0",
+    "cudnn_version": 92000,
+    "blocks": 3,
+    "warmup": 10,
+    "iters": 50,
+    "parity_passed": true,
+    "arch": "sm_89",
+    "comparison_label": "PyTorch"
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "conv1d_dac_enc_ncl · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 31.647998839616776,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 59.37336516986404,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 131.9040060043335,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv1d_dac_enc_ncl · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 98.30400347709656,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 57.343997971693746,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 497.6640045642853,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv1d_dac_enc_nlc · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 20.35200037062168,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 95.79160675275239,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 91.13600105047226,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv1d_dac_enc_nlc · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 68.60800087451935,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 82.16453626611361,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 288.7679934501648,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv1d_dac_dilated_nlc · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 94.2080020904541,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 159.56590950274702,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 117.76000261306763,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv1d_dac_dilated_nlc · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 312.3199939727783,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 144.3940749176969,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 465.92000126838684,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "convt1d_dac_dec_nlc · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 62.463998794555664,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 137.51816658828278,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 95.23200243711472,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "convt1d_dac_dec_nlc · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 181.2479943037033,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 142.1798010786234,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 320.73599100112915,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv2d_unet_64x128_nchw · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 83.80799740552902,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 115.3954524697356,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 126.97599828243256,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv2d_unet_64x128_nchw · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 316.3839876651764,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 91.92062700161149,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 444.41598653793335,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv2d_unet_64x128_nhwc · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 65.43999910354614,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 147.74456617609752,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 99.42399710416794,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv2d_unet_64x128_nhwc · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 210.9760046005249,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 137.4347204622292,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 384.0000033378601,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv2d_unet_64x128_nhwc_silu_bias · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 69.7920024394989,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 138.463951143646,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 155.64799308776855,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "conv2d_unet_64x128_nhwc_silu_bias · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 230.3999960422516,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 125.82912216145837,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 507.9039931297302,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "convt2d_unet_dec_nhwc · inference",
+      "kind": "inference",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 46.1760014295578,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 93.01297563739985,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 90.11200070381165,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "convt2d_unet_dec_nhwc · training",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 120.83200365304947,
+          "role": "outcome",
+          "publish": true
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 106.74792552100149,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "cudnn",
+          "precision": "bf16",
+          "latency": 322.56001234054565,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

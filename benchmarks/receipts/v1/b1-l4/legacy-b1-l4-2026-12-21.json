@@ -1,0 +1,569 @@
+{
+  "schema_version": 1,
+  "id": "b1-l4",
+  "run_id": "legacy-b1-l4-2026-12-21",
+  "measured_at": "2026-12-21T00:00:00Z",
+  "status": "superseded",
+  "publishable": true,
+  "commit": "unrecorded-historical",
+  "protocol_id": "legacy-b1-l4",
+  "stratum": "NVIDIA L4",
+  "boundary": "Complex64 operators and training cases in the L4 audit receipt",
+  "source": "benchmarks/results/2026-12-21-regression-audit/l4/candidate/b1.json",
+  "source_sha256": "ca9e47229f82737dd53c1731187bc5a72f5b0dab0428d1b481704a51d5868437",
+  "context": {
+    "timestamp_precision": "date",
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "blocks": 3,
+    "warmup": 15,
+    "iters": 60,
+    "suite": "B1 · Complex64",
+    "comparison_label": "PyTorch",
+    "source_retained": false,
+    "superseded_reason": "Pre-fix 2026-12-21 snapshot; fixes verified 10/10 PASS on sm_89 RTX 4090 (b1-rtx4090) and 10/10 PASS on sm_75 T4 (b1-t4); Colab L4 returned HTTP 503 on 2026-12-27."
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "complex_conj_fwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 573.44,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 590.9119844436646,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 584.7039818763733,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 675.8400201797485,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 583.6799740791321,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · compiled_cudagraph",
+          "precision": "as-recorded",
+          "latency": 583.6799740791321,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_conj_bwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 573.44,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 594.8479771614075,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 583.6799740791321,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 678.9119839668274,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 579.584002494812,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · compiled_cudagraph",
+          "precision": "as-recorded",
+          "latency": 579.584002494812,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_add_fwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 857.088,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 859.1359853744507,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 851.967990398407,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 924.67200756073,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 822.272002696991,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · compiled_cudagraph",
+          "precision": "as-recorded",
+          "latency": 822.272002696991,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_mul_fwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 858.112,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 856.0640215873718,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 848.8960266113281,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 939.0079975128174,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 848.8960266113281,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · cudagraph",
+          "precision": "as-recorded",
+          "latency": 848.8960266113281,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_mul_bwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 852.992,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 1442.7520036697388,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 1423.359990119934,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 1542.1439409255981,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 1424.3839979171753,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · cudagraph",
+          "precision": "as-recorded",
+          "latency": 1423.359990119934,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_abs_fwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 415.744,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 1714.176058769226,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 1667.072057723999,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 522.2399830818176,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 420.8959937095642,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · compiled_cudagraph",
+          "precision": "as-recorded",
+          "latency": 420.8959937095642,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_abs_bwd_8m",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 704.608,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 3666.9440269470215,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 3635.200023651123,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 1454.0799856185913,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 1307.647943496704,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · compiled_cudagraph",
+          "precision": "as-recorded",
+          "latency": 1307.647943496704,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_bcast_mul_fwd_spec",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 573.44,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 541.6640043258667,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 533.5040092468262,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 670.7199811935425,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 572.4160075187683,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · cudagraph",
+          "precision": "as-recorded",
+          "latency": 533.5040092468262,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_bcast_mul_bwd_filter",
+      "kind": "op",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 522.24,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 1675.2640008926392,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 1647.6160287857056,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 1774.5920419692993,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 1650.6880521774292,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · cudagraph",
+          "precision": "as-recorded",
+          "latency": 1647.6160287857056,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "complex_tape_spec_step",
+      "kind": "train",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 517.12,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch eager",
+          "precision": "as-recorded",
+          "latency": 854.0160059928894,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 259.00799036026,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile",
+          "precision": "as-recorded",
+          "latency": 916.4800047874451,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch compile + CUDA Graph",
+          "precision": "as-recorded",
+          "latency": 123.90399724245071,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch best · compiled_cudagraph",
+          "precision": "as-recorded",
+          "latency": 123.90399724245071,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

@@ -20,8 +20,10 @@ import torch.nn.functional as F
 
 try:
     from .benchmark_protocol import case_timing, load_profile, validate_artifacts
+    from .benchmark_receipt import store_receipt
 except ImportError:
     from benchmark_protocol import case_timing, load_profile, validate_artifacts
+    from benchmark_receipt import store_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -351,6 +353,38 @@ def main():
             report["anchor_wall_speedup_geomean"] = math.exp(statistics.mean(
                 math.log(c["summary"]["anchor_wall_speedup_geomean"]) for c in report["cases"]))
         save()
+        hardware = (environment["gpu"] if device == "cuda" else
+                    environment["cpu_identity"].get("model name", "CPU"))
+        receipt = {
+            "schema_version": 1,
+            "id": f"operator-local-{device}",
+            "run_id": time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + f"{time.time_ns() % 1_000_000_000:09d}Z",
+            "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "status": "current",
+            "publishable": False,
+            "commit": os.getenv("FA_COMMIT", "unrecorded"),
+            "protocol_id": args.protocol.stem if args.protocol else "workloads-v1",
+            "stratum": hardware,
+            "boundary": report["protocol"]["scope"],
+            "source": str(destination.relative_to(ROOT)) if destination.is_relative_to(ROOT) else destination.name,
+            "source_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+            "context": {"backend": args.backend, "torch_version": torch.__version__,
+                        "cuda_version": torch.version.cuda, "threads": args.threads,
+                        "blocks": args.blocks, "warmup": args.warmup, "iters": args.iterations,
+                        "source_retained": destination.is_relative_to(ROOT)},
+            "metrics": {"geomean_speedup": {"unit": "x", "value": report["wall_speedup_geomean"],
+                                               "role": "outcome", "publish": True}},
+            "cases": [
+                {"id": item["case"]["name"], "kind": item["case"]["op"],
+                 "metrics": {"fast_audio": {"unit": "us", "value": item["summary"]["rust_wall_us_median"],
+                                             "role": "outcome", "publish": True}},
+                 "comparisons": [{"framework": "PyTorch", "mode": "eager", "precision": "f32",
+                                  "latency": item["summary"]["torch_wall_us_median"], "unit": "us", "publish": True}]}
+                for item in report["cases"]
+            ],
+        }
+        receipt_path = store_receipt(receipt, output_directory=destination.parent)
+        print(f"Standard receipt: {receipt_path}", flush=True)
     except BaseException as exc:
         report["status"] = "failed"
         report["error"] = str(exc)

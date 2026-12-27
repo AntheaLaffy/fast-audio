@@ -122,10 +122,10 @@ remained alive, a new Intel receipt completes its full suite. NVIDIA's continuat
 verifies and inherits the completed commands by hash, then performs only CUDA-only
 Clippy and Python checks. Detached observation logs prevent the previous pipe failure.
 
-- [Intel completed checks](../benchmarks/results/2026-10-18-storage-versions-intel-resumed-validation/validation.json).
-- [NVIDIA completed checks](../benchmarks/results/2026-10-18-storage-versions-nvidia-resumed-validation/validation.json).
-- [Evidence assessment](../benchmarks/results/2026-10-18-storage-versions-assessment.json)
-  and [assessment runner](../benchmarks/results/2026-10-18-storage-versions-assessment.py).
+- Intel completed checks (historical raw artifact removed 2026-12-22).
+- NVIDIA completed checks (historical raw artifact removed 2026-12-22).
+- Evidence assessment (historical raw artifact removed 2026-12-22)
+  and assessment runner (historical raw artifact removed 2026-12-22).
 
 The source archives verify against the producer; isolated archive rebuilding is not
 claimed for this increment. Subsequent map/documentation maintenance does not change

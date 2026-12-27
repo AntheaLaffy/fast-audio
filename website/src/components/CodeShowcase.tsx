@@ -1,35 +1,115 @@
-import { useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
-import index from '../data/api-index.json';
+import { useRef, useState, type KeyboardEvent } from 'react';
+import { BookOpen, ChevronDown, ChevronsDown, Cpu, FileCode2, Layers3, ListTree, Search, SlidersHorizontal, X } from 'lucide-react';
+import sky from '../assets/atlas/observatory-1600.webp';
+import smallSky from '../assets/atlas/observatory-720.webp';
+import { moduleFilters, moduleIds, searchApi, symbolCount, type ModuleFilter } from '../data/apiSearch';
 import { CODE_EXAMPLES } from '../data/codeExamples';
 import { ui, words, type Lang } from '../data/i18n';
+import { ApiResult } from './ApiResults';
 import { CodeBlock } from './CodeBlock';
 
-const examplesJa: Record<string, string> = { 'first-tensor': '最初のテンソル', 'fusion-tape': '学習テープ', 'cuda-graph': 'CUDA Graph', 'spectral-diff': '微分可能な STFT', 'views-versions': 'ビューと世代管理' };
-const primary = ['Tensor', 'Layout', 'Cpu', 'Builder', 'Tape', 'CenteredStft', 'Istft', 'Shared'];
-const entries = [...index].sort((a,b) => {
-  const rank = (name: string) => primary.includes(name) ? primary.indexOf(name) : primary.length;
-  return rank(a.name) - rank(b.name) || a.name.localeCompare(b.name);
-});
-const fullName = (item: typeof entries[number]) => [item.module,item.name].filter(Boolean).join('::');
+const views = {
+  index: { label: words('Symbol index', '符号索引', 'シンボル索引'), icon: ListTree },
+  examples: { label: words('Code examples', '代码示例', 'コード例'), icon: FileCode2 },
+};
+type View = keyof typeof views;
+const moduleLabel = words('Module', '模块', 'モジュール');
+const pageSize = 12;
 
-export function CodeShowcase({ lang, initialQuery }: { lang: Lang; initialQuery: string }) {
-  const [query, setQuery] = useState(initialQuery);
-  const [limit, setLimit] = useState(8);
-  const [exampleId, setExampleId] = useState(CODE_EXAMPLES[0].id);
-  const example = CODE_EXAMPLES.find(e => e.id === exampleId)!;
-  const term = query.trim().toLowerCase();
-  const results = entries.filter(item => fullName(item).toLowerCase().includes(term) || item.methods.some(method => method.toLowerCase().includes(term)));
-  const label = words('Find a type or method', '查找类型或方法', '型・メソッドを検索')[lang];
-  return <div className="reading"><h2>{words('Public API index', '公共 API 索引', '公開 API インデックス')[lang]}</h2>
-    <p>{words('Signatures come from Rustdoc for the default CPU build. Expand a symbol to see its declaration and methods.', '签名取自默认 CPU 构建的 Rustdoc。展开符号可查看声明及方法。', '標準 CPU ビルドの Rustdoc から抽出したシグネチャです。項目を開くと宣言とメソッドを確認できます。')[lang]}</p>
-    <label className="filter-input"><Search size={18}/><input type="search" value={query} aria-label={label} placeholder={label} onChange={e => { setQuery(e.target.value); setLimit(8); }}/></label>
-    <div className="api-index">{results.slice(0,limit).map(item => <details key={fullName(item)}><summary><code>{fullName(item)}</code><ChevronDown size={16}/></summary><div className="signatures"><code>{item.decl}</code>{item.methods.map((method,i) => <code key={i}>{method}</code>)}</div></details>)}</div>
-    {!results.length && <p className="empty">{ui.noResults[lang]}</p>}
-    {results.length > limit && <button className="quiet-button" onClick={() => setLimit(limit + 20)}>{words('Show more symbols', '显示更多符号', 'さらに表示')[lang]} <span>({limit}/{results.length})</span></button>}
-    <h2>{words('API examples', 'API 示例', 'API の使用例')[lang]}</h2>
-    <div className="choices">{CODE_EXAMPLES.map(ex => <button key={ex.id} aria-pressed={example.id === ex.id} onClick={() => setExampleId(ex.id)}>{({en:ex.tabEn, zh:ex.tabZh, ja:examplesJa[ex.id]})[lang]}</button>)}</div>
-    <CodeBlock code={example.code} lang={lang} filename={example.filename}/>
-    <p>{words('Generate the complete reference for the features enabled in your checkout with Cargo.', '使用 Cargo 可为当前源码中启用的功能生成完整文档。', '手元のソースで有効にした機能の詳細なリファレンスは Cargo で生成できます。')[lang]}</p><CodeBlock lang={lang} shell code="cargo doc --locked --no-deps --open"/>
+function SymbolIndex({ lang }: { lang: Lang }) {
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState<ModuleFilter>('all');
+  const [limit, setLimit] = useState(pageSize);
+  const input = useRef<HTMLInputElement>(null);
+  const results = searchApi(query, group);
+  const count = results.length;
+  const searchLabel = words('Search types, methods, or paths', '查找类型、方法或路径', '型・メソッド・パスを検索')[lang];
+  const clearLabel = words('Clear search', '清空搜索', '検索をクリア')[lang];
+
+  function changeQuery(value: string) {
+    setQuery(value);
+    setLimit(pageSize);
+  }
+
+  return <>
+    <div className="api-search-line">
+      <div className="api-search-box"><Search size={20}/>
+        <input ref={input} type="search" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={e => changeQuery(e.target.value)}/>
+        {query && <button aria-label={clearLabel} title={clearLabel} onClick={() => { changeQuery(''); input.current?.focus(); }}><X size={16}/></button>}
+      </div>
+      <span className="api-count" role="status">{words(count + (count === 1 ? ' result' : ' results'), count + ' 项结果', count + ' 件')[lang]}</span>
+    </div>
+    <div className="module-filters" role="group" aria-label={moduleLabel[lang]}>
+      <span><SlidersHorizontal size={14}/>{moduleLabel[lang]}</span>
+      {moduleIds.map(id => <button key={id} aria-pressed={id === group}
+        onClick={() => { setGroup(id); setLimit(pageSize); }}>{moduleFilters[id][lang]}</button>)}
+    </div>
+    {count > 0 ? <div className="symbol-catalog">
+      <div className="catalog-columns" aria-hidden="true"><span>{words('Symbol', '符号', 'シンボル')[lang]}</span><span>{moduleLabel[lang]}</span><span>{words('Kind', '种类', '種類')[lang]}</span></div>
+      <ul className="catalog-list">{results.slice(0, limit).map(hit =>
+        <ApiResult key={hit.symbol.path + (hit.method ? '::' + hit.method.name : '')} hit={hit} lang={lang}/>)}</ul>
+      {limit < count && <div className="more-results"><button onClick={() => setLimit(limit + pageSize)}>
+        <ChevronsDown size={16}/>{words('Show more', '显示更多', 'さらに表示')[lang]}<span>{limit} / {count}</span>
+      </button></div>}
+    </div> : <div className="no-api-results"><Search size={23}/><p>{ui.noResults[lang]}</p>
+      <button className="text-link" onClick={() => { changeQuery(''); setGroup('all'); input.current?.focus(); }}>
+        {words('Reset filters', '重置筛选', '絞り込みをリセット')[lang]}</button></div>}
+  </>;
+}
+
+function Examples({ lang }: { lang: Lang }) {
+  const [selected, setSelected] = useState(CODE_EXAMPLES[0]);
+  return <div className="api-examples">
+    <div className="example-picker" role="group" aria-label={views.examples.label[lang]}>
+      {CODE_EXAMPLES.map(example => <button key={example.id} aria-pressed={selected.id === example.id}
+        onClick={() => setSelected(example)}>{example.title[lang]}</button>)}</div>
+    <section className="example-sheet"><h2>{selected.title[lang]}</h2><p>{selected.description[lang]}</p>
+      <CodeBlock code={selected.code} filename={selected.filename} lang={lang}/>
+    </section>
+  </div>;
+}
+
+export function CodeShowcase({ lang }: { lang: Lang }) {
+  const [view, setView] = useState<View>('index');
+  const isIndex = view === 'index';
+  const exampleCount = CODE_EXAMPLES.length;
+
+  function handleTabKey(event: KeyboardEvent<HTMLDivElement>) {
+    let next: View;
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowLeft': next = view === 'index' ? 'examples' : 'index'; break;
+      case 'Home': next = 'index'; break;
+      case 'End': next = 'examples'; break;
+      default: return;
+    }
+    event.preventDefault();
+    setView(next);
+    document.getElementById('api-tab-' + next)?.focus();
+  }
+
+  return <div className="api-reference">
+    <header className="api-cover">
+      <div className="api-masthead">
+        <img src={sky} srcSet={smallSky + ' 720w, ' + sky + ' 1600w'} sizes="(max-width: 650px) 60vw, 760px" alt="" width="1600" height="900"/>
+        <div className="api-title"><h1>Rust <em>API</em></h1>
+          <p><span><Cpu size={15}/>{isIndex ? words('Default CPU build', '默认 CPU 构建', '標準 CPU ビルド')[lang] : 'CPU / CUDA'}</span>
+            <i aria-hidden="true"/><span><Layers3 size={15}/>{isIndex ? words(symbolCount + ' symbols', symbolCount + ' 个符号', symbolCount + ' シンボル')[lang]
+              : words(exampleCount + ' examples', exampleCount + ' 个示例', exampleCount + ' 件のコード例')[lang]}</span></p>
+        </div>
+      </div>
+      <div role="tablist" aria-label={words('API reference views', 'API 参考视图', 'API リファレンスの表示')[lang]} className="api-tabs" onKeyDown={handleTabKey}>
+        {(Object.keys(views) as View[]).map(id => {
+          const { label, icon: Icon } = views[id];
+          return <button key={id} id={'api-tab-' + id} type="button" role="tab" aria-selected={view === id}
+            aria-controls={'api-panel-' + id} tabIndex={view === id ? 0 : -1} onClick={() => setView(id)}><Icon size={17}/>{label[lang]}</button>;
+        })}
+      </div>
+    </header>
+    <div role="tabpanel" id="api-panel-index" aria-labelledby="api-tab-index" hidden={view !== 'index'}><SymbolIndex lang={lang}/></div>
+    <div role="tabpanel" id="api-panel-examples" aria-labelledby="api-tab-examples" hidden={view !== 'examples'}><Examples lang={lang}/></div>
+    <details className="rustdoc-note"><summary><BookOpen size={16}/>{words('Build Rustdoc for your Cargo features', '生成当前 Cargo 功能的 Rustdoc', '有効な Cargo 機能の Rustdoc を生成')[lang]}<ChevronDown size={15}/></summary>
+      <CodeBlock lang={lang} shell code="cargo doc --locked --no-deps --open"/>
+    </details>
   </div>;
 }

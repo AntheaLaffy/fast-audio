@@ -29,21 +29,30 @@ extern "C" int fa_cuda_create_with_precision(int device, int policy, void **out)
     ctx->device = device;
     ctx->precision_policy = policy;
     int code = rt(cudaDeviceGetAttribute(&ctx->cc_major, cudaDevAttrComputeCapabilityMajor, device));
+    if (!code) code = rt(cudaDeviceGetAttribute(&ctx->cc_minor, cudaDevAttrComputeCapabilityMinor, device));
+    int l2_i32 = 0;
+    if (!code) code = rt(cudaDeviceGetAttribute(&ctx->sm_count, cudaDevAttrMultiProcessorCount, device));
+    if (!code) code = rt(cudaDeviceGetAttribute(&l2_i32, cudaDevAttrL2CacheSize, device));
+    if (!code) ctx->l2_bytes = l2_i32 > 0 ? static_cast<size_t>(l2_i32) : 0;
     if (!code) code = rt(cudaStreamCreateWithFlags(&ctx->stream, cudaStreamNonBlocking));
+    if (!code) ctx->main_stream = ctx->stream;
     if (!code) code = blas_status(cublasCreate(&ctx->blas));
     if (!code) code = blas_status(cublasSetStream(ctx->blas, ctx->stream));
     if (!code) code = blas_status(cublasSetMathMode(ctx->blas, CUBLAS_PEDANTIC_MATH));
     if (!code) code = blas_status(cublasCreate(&ctx->blas_tc));
     if (!code) code = blas_status(cublasSetStream(ctx->blas_tc, ctx->stream));
     if (!code) code = blas_status(cublasSetMathMode(ctx->blas_tc, CUBLAS_DEFAULT_MATH));
-    if (!code) code = rt(cudaMalloc(&ctx->blas_workspace, FA_CUDA_BLAS_WORKSPACE_BYTES));
+    if (!code) code = blas_status(cublasLtCreate(&ctx->blas_lt));
+    if (!code) code = rt(cudaMalloc(&ctx->main_blas_workspace, FA_CUDA_BLAS_WORKSPACE_BYTES));
+    if (!code) ctx->blas_workspace = ctx->main_blas_workspace;
     if (!code) code = blas_status(cublasSetWorkspace(ctx->blas, ctx->blas_workspace, FA_CUDA_BLAS_WORKSPACE_BYTES));
     if (!code) code = blas_status(cublasSetWorkspace(ctx->blas_tc, ctx->blas_workspace, FA_CUDA_BLAS_WORKSPACE_BYTES));
     if (!code) code = rt(cudaMalloc(&ctx->reduce_scratch, FA_CUDA_REDUCE_SCRATCH_GROUPS * 256 * sizeof(float)));
     if (code) {
         if (ctx->blas) cublasDestroy(ctx->blas);
         if (ctx->blas_tc) cublasDestroy(ctx->blas_tc);
-        if (ctx->blas_workspace) cudaFree(ctx->blas_workspace);
+        if (ctx->blas_lt) cublasLtDestroy(ctx->blas_lt);
+        if (ctx->main_blas_workspace) cudaFree(ctx->main_blas_workspace);
         if (ctx->reduce_scratch) cudaFree(ctx->reduce_scratch);
         if (ctx->stream) cudaStreamDestroy(ctx->stream);
         std::free(ctx);
@@ -60,19 +69,92 @@ extern "C" void fa_cuda_destroy(Context *ctx) {
     cudaStreamSynchronize(ctx->stream);
     if (ctx->blas) cublasDestroy(ctx->blas);
     if (ctx->blas_tc) cublasDestroy(ctx->blas_tc);
-    if (ctx->blas_workspace) cudaFree(ctx->blas_workspace);
+    if (ctx->blas_lt) cublasLtDestroy(ctx->blas_lt);
+    if (ctx->cudnn_handle && ctx->cudnn_destroy_fn) ctx->cudnn_destroy_fn(ctx->cudnn_handle);
+    if (ctx->main_blas_workspace) cudaFree(ctx->main_blas_workspace);
+    for (int i = 0; i < 2; ++i) {
+        if (ctx->aux_blas_workspaces[i]) cudaFree(ctx->aux_blas_workspaces[i]);
+    }
     if (ctx->reduce_scratch) cudaFree(ctx->reduce_scratch);
     if (ctx->sdpa_p_cache) cudaFree(ctx->sdpa_p_cache);
     if (ctx->sdpa_ds_cache) cudaFree(ctx->sdpa_ds_cache);
     if (ctx->sdpa_gqa_scratch) cudaFree(ctx->sdpa_gqa_scratch);
-    cudaStreamDestroy(ctx->stream);
+    if (ctx->graph_fork_ready) {
+        for (int i = 0; i < 2; ++i) {
+            if (ctx->aux_streams[i]) cudaStreamDestroy(ctx->aux_streams[i]);
+        }
+        for (int i = 0; i < 64; ++i) {
+            if (ctx->graph_events[i]) cudaEventDestroy(ctx->graph_events[i]);
+        }
+    }
+    cudaStreamDestroy(ctx->main_stream ? ctx->main_stream : ctx->stream);
     std::free(ctx);
+}
+
+static inline cudaStream_t fa_slot_stream(Context *ctx, int slot) {
+    return (slot == 1) ? ctx->aux_streams[0]
+         : (slot == 2) ? ctx->aux_streams[1]
+                       : ctx->main_stream;
+}
+
+extern "C" int fa_cuda_graph_fork_init(Context *ctx) {
+    if (!ctx) return rt(cudaErrorInvalidValue);
+    if (ctx->graph_fork_ready) return 0;
+    TRY(activate(ctx));
+    for (int i = 0; i < 2; ++i) {
+        int code = rt(cudaStreamCreateWithFlags(&ctx->aux_streams[i], cudaStreamNonBlocking));
+        if (code) return code;
+        code = rt(cudaMalloc(&ctx->aux_blas_workspaces[i], FA_CUDA_BLAS_WORKSPACE_BYTES));
+        if (code) return code;
+    }
+    for (int i = 0; i < 64; ++i) {
+        int code = rt(cudaEventCreateWithFlags(&ctx->graph_events[i], cudaEventDisableTiming));
+        if (code) return code;
+    }
+    ctx->graph_fork_ready = 1;
+    return 0;
+}
+
+extern "C" int fa_cuda_set_stream_slot(Context *ctx, int slot) {
+    if (!ctx || slot < 0 || slot > 2) return rt(cudaErrorInvalidValue);
+    cudaStream_t s = fa_slot_stream(ctx, slot);
+    if (!s) return rt(cudaErrorInvalidValue);
+    void *ws = (slot == 0) ? ctx->main_blas_workspace : ctx->aux_blas_workspaces[slot - 1];
+    if (ctx->stream == s && ctx->blas_workspace == ws) return 0;
+    ctx->stream = s;
+    ctx->active_stream_slot = slot;
+    ctx->blas_workspace = ws;
+    int code = blas_status(cublasSetStream(ctx->blas, s));
+    if (!code) code = blas_status(cublasSetStream(ctx->blas_tc, s));
+    if (!code && ws) code = blas_status(cublasSetWorkspace(ctx->blas, ws, FA_CUDA_BLAS_WORKSPACE_BYTES));
+    if (!code && ws) code = blas_status(cublasSetWorkspace(ctx->blas_tc, ws, FA_CUDA_BLAS_WORKSPACE_BYTES));
+    return code;
+}
+
+extern "C" int fa_cuda_graph_record_event(Context *ctx, int slot, int ev) {
+    if (!ctx || slot < 0 || slot > 2 || ev < 0 || ev >= 64 || !ctx->graph_fork_ready) {
+        return rt(cudaErrorInvalidValue);
+    }
+    return rt(cudaEventRecord(ctx->graph_events[ev], fa_slot_stream(ctx, slot)));
+}
+
+extern "C" int fa_cuda_graph_wait_event(Context *ctx, int slot, int ev) {
+    if (!ctx || slot < 0 || slot > 2 || ev < 0 || ev >= 64 || !ctx->graph_fork_ready) {
+        return rt(cudaErrorInvalidValue);
+    }
+    return rt(cudaStreamWaitEvent(fa_slot_stream(ctx, slot), ctx->graph_events[ev], 0));
 }
 extern "C" int fa_cuda_name(Context *ctx, char *name) {
     cudaDeviceProp props;
     TRY(rt(cudaGetDeviceProperties(&props, ctx->device)));
     std::memcpy(name, props.name, 256);
     name[255] = '\0';
+    return 0;
+}
+extern "C" int fa_cuda_compute_capability(Context *ctx, int *major, int *minor) {
+    if (!ctx || !major || !minor) return rt(cudaErrorInvalidValue);
+    *major = ctx->cc_major;
+    *minor = ctx->cc_minor;
     return 0;
 }
 extern "C" int fa_cuda_sync(Context *ctx) {
@@ -340,6 +422,7 @@ extern "C" void fa_cuda_event_destroy(Context *ctx, void *event) {
 }
 
 __global__ static void cast_f32_to_bf16_kernel(uint64_t n, const float *__restrict__ src, __nv_bfloat16 *__restrict__ dst) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     uint64_t n4 = n >> 2;
     uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
     if (((uintptr_t)src & 15ULL) == 0ULL && ((uintptr_t)dst & 7ULL) == 0ULL) {
@@ -360,12 +443,16 @@ __global__ static void cast_f32_to_bf16_kernel(uint64_t n, const float *__restri
         }
         return;
     }
+#else
+    uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
+#endif
     for (uint64_t i = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
         dst[i] = __float2bfloat16_rn(src[i]);
     }
 }
 
 __global__ static void cast_bf16_to_f32_kernel(uint64_t n, const __nv_bfloat16 *__restrict__ src, float *__restrict__ dst) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     uint64_t n4 = n >> 2;
     uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
     if (((uintptr_t)src & 7ULL) == 0ULL && ((uintptr_t)dst & 15ULL) == 0ULL) {
@@ -383,6 +470,9 @@ __global__ static void cast_bf16_to_f32_kernel(uint64_t n, const __nv_bfloat16 *
         }
         return;
     }
+#else
+    uint64_t stride = (uint64_t)blockDim.x * gridDim.x;
+#endif
     for (uint64_t i = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
         dst[i] = __bfloat162float(src[i]);
     }

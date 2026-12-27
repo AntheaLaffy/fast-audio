@@ -1,22 +1,32 @@
-import { BookOpen, Box, CircuitBoard, Cpu, Layers3, Terminal } from 'lucide-react';
-import { ui, words, type Lang } from '../data/i18n';
+import { Aperture, Headphones, Maximize2, Pause, Play } from 'lucide-react';
 import { href } from '../data/pages';
-import { AudioCanvas } from './AudioCanvas';
+import { artSet, artUrl } from '../data/signals';
+import { words, type Lang } from '../data/i18n';
 
-export function Hero({ lang }: { lang: Lang }) {
-  return <section className="cover">
-    <div className="frame cover-layout">
-      <div className="cover-copy">
-        <p className="cover-kicker"><span className="signal-rule" aria-hidden="true"/>{words('Rust audio framework', 'Rust 音频框架', 'Rust 音声フレームワーク')[lang]}</p>
-        <h1>fast-audio</h1>
-        <p className="cover-title">{words('Deep learning for audio.', '为音频而生的深度学习。', '音のための深層学習。')[lang]}</p>
-        <p className="intro">{words('Build and train audio models in Rust. From raw waveforms to differentiable spectra, on Intel CPUs and NVIDIA GPUs.', '用 Rust 构建和训练音频模型。从原始波形到可微频谱，在 Intel CPU 和 NVIDIA GPU 上运行。', 'Rust で音声モデルを構築し、学習する。生の波形から微分可能なスペクトルまで、Intel CPU と NVIDIA GPU で扱えます。')[lang]}</p>
-        <div className="cover-actions"><a className="btn-primary" href={href(lang, 'docs/install')}><Terminal size={18}/>{ui.start[lang]}</a><a className="btn-secondary" href={href(lang, 'tutorials')}><BookOpen size={17}/>{ui.browse[lang]}</a></div>
+export function Hero({ lang, playing, onPlay, onExpand }: {
+  lang: Lang; playing: boolean; onPlay: () => void; onExpand: () => void;
+}) {
+  const title = { en: ['Sonic', 'Atlas'], zh: ['声音', '星图'], ja: ['音の', '星図'] }[lang];
+  return <section className="atlas-hero" aria-labelledby="atlas-title">
+    <img className="hero-sky" alt="" width="3840" height="2160" fetchPriority="high"
+      src={artUrl('observatory', 1600)} srcSet={artSet('observatory')}
+      sizes="(max-width: 850px) 100vw, (max-width: 1700px) calc(100vw - 275px), 1420px"/>
+    <div className="hero-stars" aria-hidden="true"><i/><i/><i/></div>
+    <div className="hero-copy">
+      <p className="eyebrow hero-label"><span/>{words('An audiovisual exhibition', '一场视听展览', '音と光の展覧会')[lang]}</p>
+      <h1 id="atlas-title">{title[0]}{lang === 'en' ? ' ' : ''}<em>{title[1]}</em></h1>
+      <p className="hero-intro">{words(
+        'An atlas for the ears. Drift through three imagined skies, each with a sound of its own.',
+        '戴上耳机，穿过三片想象中的星域。\n每一处，都有自己的声音。',
+        '三つの架空の星空を、耳で旅する。そこには、それぞれの空だけが奏でる音があります。')[lang]}</p>
+      <div className="hero-actions">
+        <button className="primary-action" onClick={onPlay}>{playing ? <Pause/> : <Play/>}
+          {(playing ? words('Pause listening', '暂停聆听', '一時停止') : words('Start listening', '开始聆听', '聴いてみる'))[lang]}</button>
+        <a className="quiet-action" href={href(lang, 'signals')}><Headphones/>{words('Signal archive', '信号档案', '音のアーカイブ')[lang]}</a>
       </div>
-      <AudioCanvas lang={lang}/>
     </div>
-    <div className="spec-bar"><div className="frame spec-items">
-      <span><Box/>Rust 2024</span><span><Cpu/>Intel oneMKL</span><span><CircuitBoard/>NVIDIA CUDA</span><span><Layers3/>{words('FP32 autograd', 'FP32 自动微分', 'FP32 自動微分')[lang]}</span>
-    </div></div>
+    <button className="art-credit" onClick={onExpand} aria-label={words('View The Orrery artwork in 4K', '查看星辰仪 4K 画作', '天球儀の作品を 4K で見る')[lang]}>
+      <Aperture size={14}/><span>{words('The Orrery', '星辰仪', '天球儀')[lang]}</span><Maximize2 size={12}/>
+    </button>
   </section>;
 }

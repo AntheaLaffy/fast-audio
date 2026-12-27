@@ -2,10 +2,14 @@
 //! `O(T)`-memory `mma.m16n8k16` BF16 FlashAttention-2, fused FP32-master/BF16-mirror `AdamW`,
 //! device-side zero-host-sync `GradScaler`, and single-CUDA-Graph `Bf16AudioTransformerTrainer`.
 
-use super::{Cuda, DeviceTensor, Session, check, nonnull};
+use super::{
+    Cuda, DeviceBoolTensor, DeviceComplex64Tensor, DeviceTensor, DeviceU32Tensor, Session, check,
+    nonnull,
+};
 use crate::{
-    AdamWConfig, Bf16Tensor, CrossEntropySpec, DType, DropoutSpec, EmbeddingSpec, GradientMode,
-    IndexTensor, PrecisionPolicy, Result, RopeSpec, SdpaSpec, Shape, Tensor,
+    AdamWConfig, Bf16Tensor, CrossEntropySpec, DType, DropoutSpec, EmbeddingSpec, F16Tensor,
+    GradScalerConfig, GradScalerState, GradientMode, IndexTensor, PrecisionPolicy, Result,
+    RopeSpec, SdpaSpec, Shape, Tensor, TypedTensor,
     error::{int, invalid},
 };
 use std::{ffi::c_void, ptr::NonNull, rc::Rc};
@@ -18,6 +22,9 @@ pub struct Bf16SdpaStrides {
     pub st: i64,
     pub sd: i64,
 }
+
+/// Strided 4D descriptor shared between BF16 and FP16 FlashAttention-2 plans.
+pub type F16SdpaStrides = Bf16SdpaStrides;
 
 impl Bf16SdpaStrides {
     /// Contiguous `[B, H, T, D]` strides.
@@ -336,8 +343,8 @@ unsafe extern "C" {
         output: *mut u16,
         accumulate: i32,
     ) -> i32;
-    fn fa_cuda_sdpa_bf16_prepare(ctx: *mut c_void) -> i32;
-    fn fa_cuda_sdpa_bf16_fwd(
+    pub(crate) fn fa_cuda_sdpa_bf16_prepare(ctx: *mut c_void) -> i32;
+    pub(crate) fn fa_cuda_sdpa_bf16_fwd(
         ctx: *mut c_void,
         batch: u64,
         h_q: u64,
@@ -356,6 +363,69 @@ unsafe extern "C" {
         out: *mut u16,
         so: Bf16SdpaStrides,
         lse_f32_opt: *mut f32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_bf16_bwd_prep(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        t_q: u64,
+        d: u64,
+        o: *const u16,
+        so: Bf16SdpaStrides,
+        do_in: *const u16,
+        sdo: Bf16SdpaStrides,
+        d_row_f32: *mut f32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_bf16_bwd_dq(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: Bf16SdpaStrides,
+        k: *const u16,
+        sk: Bf16SdpaStrides,
+        v: *const u16,
+        sv: Bf16SdpaStrides,
+        do_in: *const u16,
+        sdo: Bf16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *const f32,
+        dq: *mut u16,
+        sdq: Bf16SdpaStrides,
+        accumulate_dq: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_bf16_bwd_dkdv(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: Bf16SdpaStrides,
+        k: *const u16,
+        sk: Bf16SdpaStrides,
+        v: *const u16,
+        sv: Bf16SdpaStrides,
+        do_in: *const u16,
+        sdo: Bf16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *const f32,
+        dk_opt: *mut u16,
+        sdk: Bf16SdpaStrides,
+        dv_opt: *mut u16,
+        sdv: Bf16SdpaStrides,
+        accumulate_dk: i32,
+        accumulate_dv: i32,
     ) -> i32;
     fn fa_cuda_sdpa_bf16_bwd(
         ctx: *mut c_void,
@@ -390,6 +460,205 @@ unsafe extern "C" {
         accumulate_dq: i32,
         accumulate_dk: i32,
         accumulate_dv: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_bf16_bwd_fused(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: Bf16SdpaStrides,
+        k: *const u16,
+        sk: Bf16SdpaStrides,
+        v: *const u16,
+        sv: Bf16SdpaStrides,
+        o: *const u16,
+        so: Bf16SdpaStrides,
+        do_in: *const u16,
+        sdo: Bf16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *mut f32,
+        dq_accum_f32: *mut f32,
+        dq: *mut u16,
+        sdq: Bf16SdpaStrides,
+        dk_opt: *mut u16,
+        sdk: Bf16SdpaStrides,
+        dv_opt: *mut u16,
+        sdv: Bf16SdpaStrides,
+        accumulate_dq: i32,
+        accumulate_dk: i32,
+        accumulate_dv: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_bf16_copy_or_acc(
+        ctx: *mut c_void,
+        n: u64,
+        src: *const u16,
+        dst: *mut u16,
+        accumulate: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_prepare(ctx: *mut c_void) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_fwd(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: F16SdpaStrides,
+        k: *const u16,
+        sk: F16SdpaStrides,
+        v: *const u16,
+        sv: F16SdpaStrides,
+        out: *mut u16,
+        so: F16SdpaStrides,
+        lse_f32_opt: *mut f32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_bwd_prep(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        t_q: u64,
+        d: u64,
+        o: *const u16,
+        so: F16SdpaStrides,
+        do_in: *const u16,
+        sdo: F16SdpaStrides,
+        d_row_f32: *mut f32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_bwd_dq(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: F16SdpaStrides,
+        k: *const u16,
+        sk: F16SdpaStrides,
+        v: *const u16,
+        sv: F16SdpaStrides,
+        do_in: *const u16,
+        sdo: F16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *const f32,
+        dq: *mut u16,
+        sdq: F16SdpaStrides,
+        accumulate_dq: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_bwd_dkdv(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: F16SdpaStrides,
+        k: *const u16,
+        sk: F16SdpaStrides,
+        v: *const u16,
+        sv: F16SdpaStrides,
+        do_in: *const u16,
+        sdo: F16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *const f32,
+        dk_opt: *mut u16,
+        sdk: F16SdpaStrides,
+        dv_opt: *mut u16,
+        sdv: F16SdpaStrides,
+        accumulate_dk: i32,
+        accumulate_dv: i32,
+    ) -> i32;
+    #[allow(dead_code)]
+    fn fa_cuda_sdpa_f16_bwd(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: F16SdpaStrides,
+        k: *const u16,
+        sk: F16SdpaStrides,
+        v: *const u16,
+        sv: F16SdpaStrides,
+        o: *const u16,
+        so: F16SdpaStrides,
+        do_in: *const u16,
+        sdo: F16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *mut f32,
+        gqa_dk_f32: *mut f32,
+        gqa_dv_f32: *mut f32,
+        dq: *mut u16,
+        sdq: F16SdpaStrides,
+        dk: *mut u16,
+        sdk: F16SdpaStrides,
+        dv: *mut u16,
+        sdv: F16SdpaStrides,
+        accumulate_dq: i32,
+        accumulate_dk: i32,
+        accumulate_dv: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_bwd_fused(
+        ctx: *mut c_void,
+        batch: u64,
+        h_q: u64,
+        h_kv: u64,
+        t_q: u64,
+        t_k: u64,
+        d: u64,
+        scale: f32,
+        is_causal: i32,
+        q: *const u16,
+        sq: F16SdpaStrides,
+        k: *const u16,
+        sk: F16SdpaStrides,
+        v: *const u16,
+        sv: F16SdpaStrides,
+        o: *const u16,
+        so: F16SdpaStrides,
+        do_in: *const u16,
+        sdo: F16SdpaStrides,
+        lse_f32: *const f32,
+        d_row_f32: *mut f32,
+        dq_accum_f32: *mut f32,
+        dq: *mut u16,
+        sdq: F16SdpaStrides,
+        dk_opt: *mut u16,
+        sdk: F16SdpaStrides,
+        dv_opt: *mut u16,
+        sdv: F16SdpaStrides,
+        accumulate_dq: i32,
+        accumulate_dk: i32,
+        accumulate_dv: i32,
+    ) -> i32;
+    pub(crate) fn fa_cuda_sdpa_f16_copy_or_acc(
+        ctx: *mut c_void,
+        n: u64,
+        src: *const u16,
+        dst: *mut u16,
+        accumulate: i32,
     ) -> i32;
     fn fa_cuda_adamw_state_create(
         ctx: *mut c_void,
@@ -453,6 +722,31 @@ unsafe extern "C" {
         out_scale: *mut f32,
         out_found_inf: *mut u32,
     ) -> i32;
+    fn fa_cuda_grad_scaler_prepare_step(
+        ctx: *mut c_void,
+        scaler: *mut c_void,
+        seed_f32_out: *mut f32,
+    ) -> i32;
+    fn fa_cuda_grad_scaler_ptrs(
+        scaler: *mut c_void,
+        out_found_inf_ptr: *mut *mut u32,
+        out_inv_scale_ptr: *mut *const f32,
+    ) -> i32;
+    fn fa_cuda_grad_scaler_read_state_full(
+        ctx: *mut c_void,
+        scaler: *mut c_void,
+        out_scale: *mut f32,
+        out_growth_tracker: *mut i32,
+        out_found_inf: *mut u32,
+        out_overflow_count: *mut u64,
+    ) -> i32;
+    fn fa_cuda_grad_scaler_set_state(
+        ctx: *mut c_void,
+        scaler: *mut c_void,
+        scale: f32,
+        growth_tracker: i32,
+        overflow_count: u64,
+    ) -> i32;
     fn fa_cuda_grad_scaler_found_inf_ptr(scaler: *mut c_void) -> *const u32;
     fn fa_cuda_capture_begin(ctx: *mut c_void) -> i32;
     fn fa_cuda_capture_end(ctx: *mut c_void, exec_out: *mut *mut c_void) -> i32;
@@ -496,6 +790,213 @@ impl Drop for DeviceBf16Tensor {
             // SAFETY: sole owner; retains live CUDA session; cudaFree waits for stream uses.
             unsafe { fa_cuda_free(self.session.ptr(), ptr.as_ptr()) }
         }
+    }
+}
+
+/// Owned contiguous IEEE `float16` (`u16` bit-pattern) CUDA device allocation.
+pub struct DeviceF16Tensor {
+    session: Rc<Session>,
+    shape: Shape,
+    ptr: Option<NonNull<c_void>>,
+}
+
+impl DeviceF16Tensor {
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+    pub fn dtype(&self) -> DType {
+        DType::F16
+    }
+    pub fn byte_len(&self) -> usize {
+        self.shape.len() * size_of::<u16>()
+    }
+    pub(crate) fn read(&self) -> *const u16 {
+        self.ptr.map_or(std::ptr::null(), |p| p.as_ptr().cast())
+    }
+    pub(crate) fn write(&mut self) -> *mut u16 {
+        self.ptr.map_or(std::ptr::null_mut(), |p| p.as_ptr().cast())
+    }
+}
+
+impl Drop for DeviceF16Tensor {
+    fn drop(&mut self) {
+        if let Some(ptr) = self.ptr {
+            // SAFETY: sole owner; retains live CUDA session; cudaFree waits for stream uses.
+            unsafe { fa_cuda_free(self.session.ptr(), ptr.as_ptr()) }
+        }
+    }
+}
+
+/// Explicitly typed CUDA storage. Index metadata stays boxed to preserve the inline tensor size.
+pub enum DeviceTypedTensor {
+    F32(DeviceTensor),
+    Bf16(DeviceBf16Tensor),
+    F16(DeviceF16Tensor),
+    I64(Box<DeviceIndexTensor>),
+    U32(DeviceU32Tensor),
+    Bool(DeviceBoolTensor),
+    Complex64(DeviceComplex64Tensor),
+}
+
+impl DeviceTypedTensor {
+    #[inline]
+    pub fn dtype(&self) -> DType {
+        match self {
+            Self::F32(_) => DType::F32,
+            Self::Bf16(_) => DType::Bf16,
+            Self::F16(_) => DType::F16,
+            Self::I64(_) => DType::I64,
+            Self::U32(_) => DType::U32,
+            Self::Bool(_) => DType::Bool,
+            Self::Complex64(_) => DType::Complex64,
+        }
+    }
+    #[inline]
+    pub fn shape(&self) -> &Shape {
+        match self {
+            Self::F32(t) => t.shape(),
+            Self::Bf16(t) => t.shape(),
+            Self::F16(t) => t.shape(),
+            Self::I64(t) => t.shape(),
+            Self::U32(t) => t.shape(),
+            Self::Bool(t) => t.shape(),
+            Self::Complex64(t) => t.shape(),
+        }
+    }
+    #[inline]
+    pub fn byte_len(&self) -> usize {
+        self.shape().len() * self.dtype().byte_size()
+    }
+    pub fn as_f32(&self) -> Result<&DeviceTensor> {
+        match self {
+            Self::F32(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected F32 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_f32_mut(&mut self) -> Result<&mut DeviceTensor> {
+        match self {
+            Self::F32(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected F32 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_bf16(&self) -> Result<&DeviceBf16Tensor> {
+        match self {
+            Self::Bf16(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected Bf16 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_bf16_mut(&mut self) -> Result<&mut DeviceBf16Tensor> {
+        match self {
+            Self::Bf16(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected Bf16 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_f16(&self) -> Result<&DeviceF16Tensor> {
+        match self {
+            Self::F16(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected F16 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_f16_mut(&mut self) -> Result<&mut DeviceF16Tensor> {
+        match self {
+            Self::F16(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected F16 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_complex64(&self) -> Result<&DeviceComplex64Tensor> {
+        match self {
+            Self::Complex64(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected Complex64 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub fn as_complex64_mut(&mut self) -> Result<&mut DeviceComplex64Tensor> {
+        match self {
+            Self::Complex64(t) => Ok(t),
+            other => Err(invalid(format!(
+                "expected Complex64 device tensor, found {:?}",
+                other.dtype()
+            ))),
+        }
+    }
+    pub(crate) fn raw_read(&self) -> *const c_void {
+        match self {
+            Self::F32(t) => t.read().cast(),
+            Self::Bf16(t) => t.read().cast(),
+            Self::F16(t) => t.read().cast(),
+            Self::I64(t) => t.read().cast(),
+            Self::U32(t) => t.read().cast(),
+            Self::Bool(t) => t.read().cast(),
+            Self::Complex64(t) => t.read().cast(),
+        }
+    }
+    pub(crate) fn raw_write(&mut self) -> *mut c_void {
+        match self {
+            Self::F32(t) => t.write().cast(),
+            Self::Bf16(t) => t.write().cast(),
+            Self::F16(t) => t.write().cast(),
+            Self::I64(t) => t.write().cast(),
+            Self::U32(t) => t.write().cast(),
+            Self::Bool(t) => t.write().cast(),
+            Self::Complex64(t) => t.write().cast(),
+        }
+    }
+}
+
+impl From<DeviceTensor> for DeviceTypedTensor {
+    fn from(t: DeviceTensor) -> Self {
+        Self::F32(t)
+    }
+}
+impl From<DeviceBf16Tensor> for DeviceTypedTensor {
+    fn from(t: DeviceBf16Tensor) -> Self {
+        Self::Bf16(t)
+    }
+}
+impl From<DeviceF16Tensor> for DeviceTypedTensor {
+    fn from(t: DeviceF16Tensor) -> Self {
+        Self::F16(t)
+    }
+}
+
+impl From<DeviceU32Tensor> for DeviceTypedTensor {
+    fn from(t: DeviceU32Tensor) -> Self {
+        Self::U32(t)
+    }
+}
+impl From<DeviceBoolTensor> for DeviceTypedTensor {
+    fn from(t: DeviceBoolTensor) -> Self {
+        Self::Bool(t)
+    }
+}
+impl From<DeviceComplex64Tensor> for DeviceTypedTensor {
+    fn from(t: DeviceComplex64Tensor) -> Self {
+        Self::Complex64(t)
+    }
+}
+impl From<DeviceIndexTensor> for DeviceTypedTensor {
+    fn from(t: DeviceIndexTensor) -> Self {
+        Self::I64(Box::new(t))
     }
 }
 
@@ -580,6 +1081,119 @@ impl Cuda {
             Err(invalid(
                 "BF16 device tensor belongs to another CUDA session",
             ))
+        }
+    }
+    pub(crate) fn owns_f16(&self, tensor: &DeviceF16Tensor) -> Result<()> {
+        if Rc::ptr_eq(&self.session, &tensor.session) {
+            Ok(())
+        } else {
+            Err(invalid("F16 device tensor belongs to another CUDA session"))
+        }
+    }
+    pub(crate) fn owns_typed(&self, tensor: &DeviceTypedTensor) -> Result<()> {
+        match tensor {
+            DeviceTypedTensor::F32(t) => self.owns(t),
+            DeviceTypedTensor::Bf16(t) => self.owns_bf16(t),
+            DeviceTypedTensor::F16(t) => self.owns_f16(t),
+            DeviceTypedTensor::I64(t) => self.owns_index(t),
+            DeviceTypedTensor::U32(t) => self.owns_u32(t),
+            DeviceTypedTensor::Bool(t) => self.owns_bool(t),
+            DeviceTypedTensor::Complex64(t) => self.owns_complex64(t),
+        }
+    }
+    pub fn zeros_f16(&self, dims: impl AsRef<[usize]>) -> Result<DeviceF16Tensor> {
+        let shape = Shape::new(dims)?;
+        let mut ptr = std::ptr::null_mut();
+        let ptr = if shape.is_empty() {
+            None
+        } else {
+            // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
+            check(unsafe {
+                fa_cuda_alloc(self.session.ptr(), shape.len() * size_of::<u16>(), &mut ptr)
+            })?;
+            Some(nonnull(ptr)?)
+        };
+        Ok(DeviceF16Tensor {
+            session: self.session.clone(),
+            shape,
+            ptr,
+        })
+    }
+    pub fn upload_f16(&self, tensor: &F16Tensor) -> Result<DeviceF16Tensor> {
+        let mut out = self.zeros_f16(tensor.shape().dims())?;
+        self.copy_f16_from_host(tensor, &mut out)?;
+        Ok(out)
+    }
+    pub fn copy_f16_from_host(&self, src: &F16Tensor, dst: &mut DeviceF16Tensor) -> Result<()> {
+        self.owns_f16(dst)?;
+        dst.shape.expect(src.shape().dims())?;
+        if dst.shape.is_empty() {
+            return Ok(());
+        }
+        // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
+        check(unsafe {
+            fa_cuda_copy(
+                self.session.ptr(),
+                dst.write().cast(),
+                src.bits().as_ptr().cast(),
+                dst.shape.len() * size_of::<u16>(),
+                1,
+            )
+        })
+    }
+    pub fn download_f16(&self, tensor: &DeviceF16Tensor) -> Result<F16Tensor> {
+        self.owns_f16(tensor)?;
+        let mut out = F16Tensor::zeros(tensor.shape.dims())?;
+        if tensor.shape.is_empty() {
+            return Ok(out);
+        }
+        // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
+        check(unsafe {
+            fa_cuda_copy(
+                self.session.ptr(),
+                out.bits_mut().as_mut_ptr().cast(),
+                tensor.read().cast(),
+                tensor.shape.len() * size_of::<u16>(),
+                0,
+            )
+        })?;
+        Ok(out)
+    }
+    pub fn zeros_typed(
+        &self,
+        dtype: DType,
+        dims: impl AsRef<[usize]>,
+    ) -> Result<DeviceTypedTensor> {
+        match dtype {
+            DType::F32 => Ok(DeviceTypedTensor::F32(self.zeros(dims)?)),
+            DType::Bf16 => Ok(DeviceTypedTensor::Bf16(self.zeros_bf16(dims)?)),
+            DType::F16 => Ok(DeviceTypedTensor::F16(self.zeros_f16(dims)?)),
+            DType::I64 => Ok(self.upload_indices(&IndexTensor::zeros(dims)?)?.into()),
+            DType::U32 => Ok(self.zeros_u32(dims)?.into()),
+            DType::Bool => Ok(self.zeros_bool(dims)?.into()),
+            DType::Complex64 => Ok(self.zeros_complex64(dims)?.into()),
+        }
+    }
+    pub fn upload_typed(&self, tensor: &TypedTensor) -> Result<DeviceTypedTensor> {
+        match tensor {
+            TypedTensor::F32(t) => Ok(DeviceTypedTensor::F32(self.upload(t)?)),
+            TypedTensor::Bf16(t) => Ok(DeviceTypedTensor::Bf16(self.upload_bf16(t)?)),
+            TypedTensor::F16(t) => Ok(DeviceTypedTensor::F16(self.upload_f16(t)?)),
+            TypedTensor::I64(t) => Ok(self.upload_indices(t)?.into()),
+            TypedTensor::U32(t) => Ok(self.upload_u32(t)?.into()),
+            TypedTensor::Bool(t) => Ok(self.upload_bool(t)?.into()),
+            TypedTensor::Complex64(t) => Ok(self.upload_complex64(t)?.into()),
+        }
+    }
+    pub fn download_typed(&self, tensor: &DeviceTypedTensor) -> Result<TypedTensor> {
+        match tensor {
+            DeviceTypedTensor::F32(t) => Ok(TypedTensor::F32(self.download(t)?)),
+            DeviceTypedTensor::Bf16(t) => Ok(TypedTensor::Bf16(self.download_bf16(t)?)),
+            DeviceTypedTensor::F16(t) => Ok(TypedTensor::F16(self.download_f16(t)?)),
+            DeviceTypedTensor::I64(t) => Ok(self.download_indices(t)?.into()),
+            DeviceTypedTensor::U32(t) => Ok(self.download_u32(t)?.into()),
+            DeviceTypedTensor::Bool(t) => Ok(self.download_bool(t)?.into()),
+            DeviceTypedTensor::Complex64(t) => Ok(self.download_complex64(t)?.into()),
         }
     }
     pub(crate) fn owns_index(&self, tensor: &DeviceIndexTensor) -> Result<()> {
@@ -796,7 +1410,7 @@ impl Tf32MatmulPlan {
     pub fn new(cuda: &Cuda, m: usize, n: usize, k: usize) -> Result<Self> {
         if cuda.precision_policy() == PrecisionPolicy::StrictFp32 {
             return Err(invalid(
-                "Tf32MatmulPlan requires PrecisionPolicy::Tf32 or Bf16Mixed (strict-FP32 session rejects TF32)",
+                "Tf32MatmulPlan requires PrecisionPolicy::Tf32, Bf16Mixed, or Fp16Mixed (strict-FP32 session rejects TF32)",
             ));
         }
         Ok(Self {
@@ -901,6 +1515,14 @@ impl Bf16LinearPlan {
         self.cuda.owns_bf16(dy)?;
         self.cuda.owns_bf16(weight)?;
         self.cuda.owns_bf16(dx)?;
+        if dy.shape().len() != (self.rows as usize) * (self.out_features as usize)
+            || weight.shape().len() != (self.out_features as usize) * (self.in_features as usize)
+            || dx.shape().len() != (self.rows as usize) * (self.in_features as usize)
+        {
+            return Err(invalid(
+                "Bf16LinearPlan backward_input tensor size mismatch",
+            ));
+        }
         let beta = if mode == GradientMode::Accumulate {
             1.0
         } else {
@@ -939,6 +1561,14 @@ impl Bf16LinearPlan {
         self.cuda.owns_bf16(dy)?;
         self.cuda.owns_bf16(x)?;
         self.cuda.owns(dw_f32)?;
+        if dy.shape().len() != (self.rows as usize) * (self.out_features as usize)
+            || x.shape().len() != (self.rows as usize) * (self.in_features as usize)
+            || dw_f32.shape().len() != (self.out_features as usize) * (self.in_features as usize)
+        {
+            return Err(invalid(
+                "Bf16LinearPlan backward_weight_f32 tensor size mismatch",
+            ));
+        }
         let beta = if mode == GradientMode::Accumulate {
             1.0
         } else {
@@ -1014,50 +1644,78 @@ impl Bf16LinearPlan {
 // True O(T)-Memory BF16 Tensor Core FlashAttention-2 Plan
 // ============================================================================
 
-/// Prepared `O(T)`-memory BF16 Tensor Core FlashAttention-2 forward + zero-atomic backward plan.
+pub(crate) fn allow_nondeterministic_sdpa(cuda: &Cuda) -> bool {
+    #[cfg(feature = "cudnn")]
+    {
+        cuda.convolution_policy() == super::ConvolutionPolicy::AllowNonDeterministic
+    }
+    #[cfg(not(feature = "cudnn"))]
+    {
+        let _ = cuda;
+        true
+    }
+}
+
+/// Prepared `O(T)`-memory BF16 Tensor Core FlashAttention-2 forward + backward plan.
 pub struct Bf16SdpaPlan {
     cuda: Cuda,
     spec: SdpaSpec,
-    lse: DeviceTensor,
-    d_row: DeviceTensor,
-    gqa_dk: Option<DeviceTensor>,
-    gqa_dv: Option<DeviceTensor>,
+    lse: Option<DeviceTensor>,
+    d_row: Option<DeviceTensor>,
+    dq_accum: Option<DeviceTensor>,
 }
 
 impl Bf16SdpaPlan {
-    pub fn new(cuda: &Cuda, spec: SdpaSpec) -> Result<Self> {
-        if spec.head_dim() == 128 && spec.batch() != 0 && spec.num_heads() != 0 && spec.seq_q() != 0
+    fn prepare_tc_smem(cuda: &Cuda, spec: SdpaSpec) -> Result<()> {
+        if matches!(spec.head_dim(), 32 | 64 | 80 | 96 | 128 | 256)
+            && spec.batch() != 0
+            && spec.num_heads() != 0
+            && spec.seq_q() != 0
         {
             // SAFETY: the retained CUDA session identifies the current device.
             check(unsafe { fa_cuda_sdpa_bf16_prepare(cuda.session.ptr()) })?;
         }
+        Ok(())
+    }
+
+    pub fn new(cuda: &Cuda, spec: SdpaSpec) -> Result<Self> {
+        Self::prepare_tc_smem(cuda, spec)?;
         let bh = if spec.seq_q() == 0 {
             0
         } else {
             spec.batch() * spec.num_heads()
         };
-        let lse = cuda.zeros([bh, spec.seq_q()])?;
-        let d_row = cuda.zeros([bh, spec.seq_q()])?;
-        let (gqa_dk, gqa_dv) = if bh != 0
-            && spec.num_heads() > spec.num_kv_heads()
-            && matches!(spec.head_dim(), 64 | 128)
+        let lse = Some(cuda.zeros([bh, spec.seq_q()])?);
+        let d_row = Some(cuda.zeros([bh, spec.seq_q()])?);
+        let dq_accum = if allow_nondeterministic_sdpa(cuda)
+            && matches!(spec.head_dim(), 64 | 96 | 128 | 256)
+            && !spec.query_shape().is_empty()
         {
-            (
-                Some(cuda.zeros([bh, spec.seq_k(), spec.head_dim()])?),
-                Some(cuda.zeros([bh, spec.seq_k(), spec.head_dim()])?),
-            )
+            Some(cuda.zeros(spec.query_shape().dims())?)
         } else {
-            (None, None)
+            None
         };
         Ok(Self {
             cuda: cuda.clone(),
             spec,
             lse,
             d_row,
-            gqa_dk,
-            gqa_dv,
+            dq_accum,
         })
     }
+
+    /// Prepared zero-workspace inference-only BF16 FlashAttention-2 plan (skips LSE writes).
+    pub fn new_inference(cuda: &Cuda, spec: SdpaSpec) -> Result<Self> {
+        Self::prepare_tc_smem(cuda, spec)?;
+        Ok(Self {
+            cuda: cuda.clone(),
+            spec,
+            lse: None,
+            d_row: None,
+            dq_accum: None,
+        })
+    }
+
     pub fn spec(&self) -> SdpaSpec {
         self.spec
     }
@@ -1077,13 +1735,21 @@ impl Bf16SdpaPlan {
             self.spec.head_dim(),
         ]
     }
-    /// Workspace bytes (`O(T)` — zero `T_q * T_k` allocation!).
+    /// Workspace bytes (`O(T)` for training, `0` for `new_inference` — zero `T_q * T_k` or GQA scratch!).
     pub fn workspace_bytes(&self) -> usize {
-        let mut total = (self.lse.shape().len() + self.d_row.shape().len()) * size_of::<f32>();
-        if let Some(ref g) = self.gqa_dk {
-            total += g.shape().len() * size_of::<f32>() * 2;
-        }
-        total
+        let lse_bytes = self
+            .lse
+            .as_ref()
+            .map_or(0, |t| t.shape().len() * size_of::<f32>());
+        let d_row_bytes = self
+            .d_row
+            .as_ref()
+            .map_or(0, |t| t.shape().len() * size_of::<f32>());
+        let dq_accum_bytes = self
+            .dq_accum
+            .as_ref()
+            .map_or(0, |t| t.shape().len() * size_of::<f32>());
+        lse_bytes + d_row_bytes + dq_accum_bytes
     }
     /// Forward on contiguous `[B, H, T, D]` tensors.
     pub fn forward(
@@ -1117,6 +1783,40 @@ impl Bf16SdpaPlan {
         );
         self.forward_strided(q, 0, sq, k, 0, sk, v, 0, sk, out, 0, sq)
     }
+
+    /// Forward inference on contiguous `[B, H, T, D]` tensors without writing LSE.
+    pub fn forward_infer(
+        &mut self,
+        q: &DeviceBf16Tensor,
+        k: &DeviceBf16Tensor,
+        v: &DeviceBf16Tensor,
+        out: &mut DeviceBf16Tensor,
+    ) -> Result<()> {
+        let query = self.query_dims();
+        let kv = self.kv_dims();
+        q.shape().expect(&query)?;
+        k.shape().expect(&kv)?;
+        v.shape().expect(&kv)?;
+        out.shape().expect(&query)?;
+        if query.contains(&0) {
+            for tensor in [q, k, v, out] {
+                self.cuda.owns_bf16(tensor)?;
+            }
+            return Ok(());
+        }
+        let sq = Bf16SdpaStrides::bhtd(
+            self.spec.num_heads(),
+            self.spec.seq_q(),
+            self.spec.head_dim(),
+        );
+        let sk = Bf16SdpaStrides::bhtd(
+            self.spec.num_kv_heads(),
+            self.spec.seq_k(),
+            self.spec.head_dim(),
+        );
+        self.forward_strided_infer(q, 0, sq, k, 0, sk, v, 0, sk, out, 0, sq)
+    }
+
     /// Backward on contiguous `[B, H, T, D]` tensors (reuses saved `O(T)` LSE from last `forward`).
     #[allow(clippy::too_many_arguments)]
     pub fn backward(
@@ -1131,6 +1831,11 @@ impl Bf16SdpaPlan {
         dv: &mut DeviceBf16Tensor,
         mode: GradientMode,
     ) -> Result<()> {
+        if self.lse.is_none() || self.d_row.is_none() {
+            return Err(invalid(
+                "Bf16SdpaPlan::new_inference does not retain backward LSE/D_row workspace",
+            ));
+        }
         if self.query_dims().contains(&0) {
             for tensor in [q, k, v, o, dout, dq, dk, dv] {
                 self.cuda.owns_bf16(tensor)?;
@@ -1152,9 +1857,9 @@ impl Bf16SdpaPlan {
             mode,
         )
     }
-    /// Zero-copy strided forward supporting `[B, T, H, D]` and fused `[B, T, H_q+2*H_kv, D]` QKV views!
+
     #[allow(clippy::too_many_arguments)]
-    pub fn forward_strided(
+    fn forward_strided_inner(
         &mut self,
         q: &DeviceBf16Tensor,
         q_off: usize,
@@ -1168,6 +1873,7 @@ impl Bf16SdpaPlan {
         out: &mut DeviceBf16Tensor,
         o_off: usize,
         so: Bf16SdpaStrides,
+        write_lse: bool,
     ) -> Result<()> {
         self.cuda.owns_bf16(q)?;
         self.cuda.owns_bf16(k)?;
@@ -1182,6 +1888,13 @@ impl Bf16SdpaPlan {
         sk.check_view(kv, k_off, k.shape().len(), false)?;
         sv.check_view(kv, v_off, v.shape().len(), false)?;
         so.check_view(query, o_off, out.shape().len(), true)?;
+        let lse_ptr = if write_lse {
+            self.lse
+                .as_mut()
+                .map_or(std::ptr::null_mut(), DeviceTensor::write)
+        } else {
+            std::ptr::null_mut()
+        };
         // SAFETY: the device session and all view spans are checked; output views are injective.
         check(unsafe {
             fa_cuda_sdpa_bf16_fwd(
@@ -1202,10 +1915,55 @@ impl Bf16SdpaPlan {
                 sv,
                 out.write().add(o_off),
                 so,
-                self.lse.write(),
+                lse_ptr,
             )
         })
     }
+
+    /// Zero-copy strided forward supporting `[B, T, H, D]` and fused `[B, T, H_q+2*H_kv, D]` QKV views!
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_strided(
+        &mut self,
+        q: &DeviceBf16Tensor,
+        q_off: usize,
+        sq: Bf16SdpaStrides,
+        k: &DeviceBf16Tensor,
+        k_off: usize,
+        sk: Bf16SdpaStrides,
+        v: &DeviceBf16Tensor,
+        v_off: usize,
+        sv: Bf16SdpaStrides,
+        out: &mut DeviceBf16Tensor,
+        o_off: usize,
+        so: Bf16SdpaStrides,
+    ) -> Result<()> {
+        self.forward_strided_inner(
+            q, q_off, sq, k, k_off, sk, v, v_off, sv, out, o_off, so, true,
+        )
+    }
+
+    /// Zero-copy strided inference forward without writing LSE.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_strided_infer(
+        &mut self,
+        q: &DeviceBf16Tensor,
+        q_off: usize,
+        sq: Bf16SdpaStrides,
+        k: &DeviceBf16Tensor,
+        k_off: usize,
+        sk: Bf16SdpaStrides,
+        v: &DeviceBf16Tensor,
+        v_off: usize,
+        sv: Bf16SdpaStrides,
+        out: &mut DeviceBf16Tensor,
+        o_off: usize,
+        so: Bf16SdpaStrides,
+    ) -> Result<()> {
+        self.forward_strided_inner(
+            q, q_off, sq, k, k_off, sk, v, v_off, sv, out, o_off, so, false,
+        )
+    }
+
     /// Zero-copy strided backward supporting `[B, T, H, D]` and fused QKV buffers!
     #[allow(clippy::too_many_arguments)]
     pub fn backward_strided(
@@ -1236,6 +1994,11 @@ impl Bf16SdpaPlan {
         sdv: Bf16SdpaStrides,
         mode: GradientMode,
     ) -> Result<()> {
+        if self.lse.is_none() || self.d_row.is_none() {
+            return Err(invalid(
+                "Bf16SdpaPlan::new_inference does not retain backward LSE/D_row workspace",
+            ));
+        }
         self.cuda.owns_bf16(q)?;
         self.cuda.owns_bf16(k)?;
         self.cuda.owns_bf16(v)?;
@@ -1258,15 +2021,47 @@ impl Bf16SdpaPlan {
         sdk.check_view(kv, dk_off, dk.shape().len(), true)?;
         sdv.check_view(kv, dv_off, dv.shape().len(), true)?;
         let acc = i32::from(mode == GradientMode::Accumulate);
-        let gqa_dk_ptr = self
-            .gqa_dk
-            .as_mut()
-            .map_or(std::ptr::null_mut(), DeviceTensor::write);
-        let gqa_dv_ptr = self
-            .gqa_dv
-            .as_mut()
-            .map_or(std::ptr::null_mut(), DeviceTensor::write);
-        // SAFETY: validated session ownership, non-aliasing slices within buffers, and GQA scratch.
+        let lse_ptr = self.lse.as_ref().unwrap().read();
+        let d_row_ptr = self.d_row.as_mut().unwrap().write();
+        if let Some(dq_accum) = self.dq_accum.as_mut() {
+            // SAFETY: validated session ownership, non-aliasing slices within buffers, and LSE/D_row/dQ_accum workspace.
+            return check(unsafe {
+                fa_cuda_sdpa_bf16_bwd_fused(
+                    self.cuda.session.ptr(),
+                    self.spec.batch() as u64,
+                    self.spec.num_heads() as u64,
+                    self.spec.num_kv_heads() as u64,
+                    self.spec.seq_q() as u64,
+                    self.spec.seq_k() as u64,
+                    self.spec.head_dim() as u64,
+                    self.spec.scale(),
+                    i32::from(self.spec.is_causal()),
+                    q.read().add(q_off),
+                    sq,
+                    k.read().add(k_off),
+                    sk,
+                    v.read().add(v_off),
+                    sv,
+                    o.read().add(o_off),
+                    so,
+                    dout.read().add(do_off),
+                    sdo,
+                    lse_ptr,
+                    d_row_ptr,
+                    dq_accum.write(),
+                    dq.write().add(dq_off),
+                    sdq,
+                    dk.write().add(dk_off),
+                    sdk,
+                    dv.write().add(dv_off),
+                    sdv,
+                    acc,
+                    acc,
+                    acc,
+                )
+            });
+        }
+        // SAFETY: validated session ownership, non-aliasing slices within buffers, and LSE/D_row workspace.
         check(unsafe {
             fa_cuda_sdpa_bf16_bwd(
                 self.cuda.session.ptr(),
@@ -1288,10 +2083,10 @@ impl Bf16SdpaPlan {
                 so,
                 dout.read().add(do_off),
                 sdo,
-                self.lse.read(),
-                self.d_row.write(),
-                gqa_dk_ptr,
-                gqa_dv_ptr,
+                lse_ptr,
+                d_row_ptr,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
                 dq.write().add(dq_off),
                 sdq,
                 dk.write().add(dk_off),
@@ -1313,6 +2108,11 @@ impl Bf16SdpaPlan {
         dout: &DeviceBf16Tensor,
         dqkv: &mut DeviceBf16Tensor,
     ) -> Result<()> {
+        let (Some(lse), Some(d_row)) = (self.lse.as_ref(), self.d_row.as_mut()) else {
+            return Err(invalid(
+                "Bf16SdpaPlan::new_inference does not retain backward LSE/D_row workspace",
+            ));
+        };
         let hq = self.spec.num_heads();
         let hkv = self.spec.num_kv_heads();
         let h_tot = hq + 2 * hkv;
@@ -1330,14 +2130,46 @@ impl Bf16SdpaPlan {
         let dk_ptr = unsafe { dq_ptr.add(hq * d) };
         // SAFETY: offset lies strictly inside the allocated BF16 device tensor.
         let dv_ptr = unsafe { dq_ptr.add((hq + hkv) * d) };
-        let gqa_dk_ptr = self
-            .gqa_dk
-            .as_mut()
-            .map_or(std::ptr::null_mut(), DeviceTensor::write);
-        let gqa_dv_ptr = self
-            .gqa_dv
-            .as_mut()
-            .map_or(std::ptr::null_mut(), DeviceTensor::write);
+        let lse_ptr = lse.read();
+        let d_row_ptr = d_row.write();
+        if let Some(dq_accum) = self.dq_accum.as_mut() {
+            // SAFETY: Q, K, V and dQ, dK, dV occupy strictly disjoint head ranges [0..hq), [hq..hq+hkv), [hq+hkv..h_tot).
+            return check(unsafe {
+                fa_cuda_sdpa_bf16_bwd_fused(
+                    self.cuda.session.ptr(),
+                    self.spec.batch() as u64,
+                    hq as u64,
+                    hkv as u64,
+                    t as u64,
+                    t as u64,
+                    d as u64,
+                    self.spec.scale(),
+                    i32::from(self.spec.is_causal()),
+                    q_ptr,
+                    s_qkv,
+                    k_ptr,
+                    s_qkv,
+                    v_ptr,
+                    s_qkv,
+                    o.read(),
+                    s_o,
+                    dout.read(),
+                    s_o,
+                    lse_ptr,
+                    d_row_ptr,
+                    dq_accum.write(),
+                    dq_ptr,
+                    s_qkv,
+                    dk_ptr,
+                    s_qkv,
+                    dv_ptr,
+                    s_qkv,
+                    0,
+                    0,
+                    0,
+                )
+            });
+        }
         // SAFETY: Q, K, V and dQ, dK, dV occupy strictly disjoint head ranges [0..hq), [hq..hq+hkv), [hq+hkv..h_tot).
         check(unsafe {
             fa_cuda_sdpa_bf16_bwd(
@@ -1360,10 +2192,10 @@ impl Bf16SdpaPlan {
                 s_o,
                 dout.read(),
                 s_o,
-                self.lse.read(),
-                self.d_row.write(),
-                gqa_dk_ptr,
-                gqa_dv_ptr,
+                lse_ptr,
+                d_row_ptr,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
                 dq_ptr,
                 s_qkv,
                 dk_ptr,
@@ -1373,6 +2205,456 @@ impl Bf16SdpaPlan {
                 0,
                 0,
                 0,
+            )
+        })
+    }
+}
+
+/// Prepared `O(T)`-memory IEEE `FP16` Tensor Core FlashAttention-2 forward + backward plan
+/// supporting both Ampere/Ada (`sm_80+`, `cp.async` + `bwd_fused`) and Turing (`sm_75`).
+pub struct F16SdpaPlan {
+    cuda: Cuda,
+    spec: SdpaSpec,
+    lse: Option<DeviceTensor>,
+    d_row: Option<DeviceTensor>,
+    dq_accum: Option<DeviceTensor>,
+}
+
+impl F16SdpaPlan {
+    fn prepare_tc_smem(cuda: &Cuda, spec: SdpaSpec) -> Result<()> {
+        if matches!(spec.head_dim(), 32 | 64 | 80 | 96 | 128 | 256)
+            && spec.batch() != 0
+            && spec.num_heads() != 0
+            && spec.seq_q() != 0
+        {
+            // SAFETY: the retained CUDA session identifies the current device.
+            check(unsafe { fa_cuda_sdpa_f16_prepare(cuda.session.ptr()) })?;
+        }
+        Ok(())
+    }
+
+    pub fn new(cuda: &Cuda, spec: SdpaSpec) -> Result<Self> {
+        Self::prepare_tc_smem(cuda, spec)?;
+        let bh = if spec.seq_q() == 0 {
+            0
+        } else {
+            spec.batch() * spec.num_heads()
+        };
+        let lse = Some(cuda.zeros([bh, spec.seq_q()])?);
+        let d_row = Some(cuda.zeros([bh, spec.seq_q()])?);
+        let dq_accum = if cuda.compute_capability().is_ok_and(|(maj, _)| maj >= 8)
+            && allow_nondeterministic_sdpa(cuda)
+            && matches!(spec.head_dim(), 64 | 96 | 128 | 256)
+            && !spec.query_shape().is_empty()
+        {
+            Some(cuda.zeros(spec.query_shape().dims())?)
+        } else {
+            None
+        };
+        Ok(Self {
+            cuda: cuda.clone(),
+            spec,
+            lse,
+            d_row,
+            dq_accum,
+        })
+    }
+
+    /// Prepared zero-workspace inference-only FP16 FlashAttention-2 plan (skips LSE writes).
+    pub fn new_inference(cuda: &Cuda, spec: SdpaSpec) -> Result<Self> {
+        Self::prepare_tc_smem(cuda, spec)?;
+        Ok(Self {
+            cuda: cuda.clone(),
+            spec,
+            lse: None,
+            d_row: None,
+            dq_accum: None,
+        })
+    }
+
+    pub fn spec(&self) -> SdpaSpec {
+        self.spec
+    }
+
+    fn query_dims(&self) -> [usize; 4] {
+        [
+            self.spec.batch(),
+            self.spec.num_heads(),
+            self.spec.seq_q(),
+            self.spec.head_dim(),
+        ]
+    }
+
+    fn kv_dims(&self) -> [usize; 4] {
+        [
+            self.spec.batch(),
+            self.spec.num_kv_heads(),
+            self.spec.seq_k(),
+            self.spec.head_dim(),
+        ]
+    }
+
+    pub fn workspace_bytes(&self) -> usize {
+        let lse_bytes = self
+            .lse
+            .as_ref()
+            .map_or(0, |t| t.shape().len() * size_of::<f32>());
+        let d_row_bytes = self
+            .d_row
+            .as_ref()
+            .map_or(0, |t| t.shape().len() * size_of::<f32>());
+        let dq_accum_bytes = self
+            .dq_accum
+            .as_ref()
+            .map_or(0, |t| t.shape().len() * size_of::<f32>());
+        lse_bytes + d_row_bytes + dq_accum_bytes
+    }
+
+    /// Forward on contiguous `[B, H, T, D]` FP16 tensors.
+    pub fn forward(
+        &mut self,
+        q: &DeviceF16Tensor,
+        k: &DeviceF16Tensor,
+        v: &DeviceF16Tensor,
+        out: &mut DeviceF16Tensor,
+    ) -> Result<()> {
+        let query = self.query_dims();
+        let kv = self.kv_dims();
+        q.shape().expect(&query)?;
+        k.shape().expect(&kv)?;
+        v.shape().expect(&kv)?;
+        out.shape().expect(&query)?;
+        if query.contains(&0) {
+            for tensor in [q, k, v, out] {
+                self.cuda.owns_f16(tensor)?;
+            }
+            return Ok(());
+        }
+        let sq = F16SdpaStrides::bhtd(
+            self.spec.num_heads(),
+            self.spec.seq_q(),
+            self.spec.head_dim(),
+        );
+        let sk = F16SdpaStrides::bhtd(
+            self.spec.num_kv_heads(),
+            self.spec.seq_k(),
+            self.spec.head_dim(),
+        );
+        self.forward_strided(q, 0, sq, k, 0, sk, v, 0, sk, out, 0, sq)
+    }
+
+    /// Forward inference on contiguous `[B, H, T, D]` FP16 tensors without writing LSE.
+    pub fn forward_infer(
+        &mut self,
+        q: &DeviceF16Tensor,
+        k: &DeviceF16Tensor,
+        v: &DeviceF16Tensor,
+        out: &mut DeviceF16Tensor,
+    ) -> Result<()> {
+        let query = self.query_dims();
+        let kv = self.kv_dims();
+        q.shape().expect(&query)?;
+        k.shape().expect(&kv)?;
+        v.shape().expect(&kv)?;
+        out.shape().expect(&query)?;
+        if query.contains(&0) {
+            for tensor in [q, k, v, out] {
+                self.cuda.owns_f16(tensor)?;
+            }
+            return Ok(());
+        }
+        let sq = F16SdpaStrides::bhtd(
+            self.spec.num_heads(),
+            self.spec.seq_q(),
+            self.spec.head_dim(),
+        );
+        let sk = F16SdpaStrides::bhtd(
+            self.spec.num_kv_heads(),
+            self.spec.seq_k(),
+            self.spec.head_dim(),
+        );
+        self.forward_strided_infer(q, 0, sq, k, 0, sk, v, 0, sk, out, 0, sq)
+    }
+
+    /// Backward on contiguous `[B, H, T, D]` FP16 tensors (reuses saved `O(T)` LSE).
+    #[allow(clippy::too_many_arguments)]
+    pub fn backward(
+        &mut self,
+        q: &DeviceF16Tensor,
+        k: &DeviceF16Tensor,
+        v: &DeviceF16Tensor,
+        o: &DeviceF16Tensor,
+        dout: &DeviceF16Tensor,
+        dq: &mut DeviceF16Tensor,
+        dk: &mut DeviceF16Tensor,
+        dv: &mut DeviceF16Tensor,
+        mode: GradientMode,
+    ) -> Result<()> {
+        if self.lse.is_none() || self.d_row.is_none() {
+            return Err(invalid(
+                "F16SdpaPlan::new_inference does not retain backward LSE/D_row workspace",
+            ));
+        }
+        if self.query_dims().contains(&0) {
+            for tensor in [q, k, v, o, dout, dq, dk, dv] {
+                self.cuda.owns_f16(tensor)?;
+            }
+            return Ok(());
+        }
+        let sq = F16SdpaStrides::bhtd(
+            self.spec.num_heads(),
+            self.spec.seq_q(),
+            self.spec.head_dim(),
+        );
+        let sk = F16SdpaStrides::bhtd(
+            self.spec.num_kv_heads(),
+            self.spec.seq_k(),
+            self.spec.head_dim(),
+        );
+        self.backward_strided(
+            q, 0, sq, k, 0, sk, v, 0, sk, o, 0, sq, dout, 0, sq, dq, 0, sq, dk, 0, sk, dv, 0, sk,
+            mode,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_strided_inner(
+        &mut self,
+        q: &DeviceF16Tensor,
+        q_off: usize,
+        sq: F16SdpaStrides,
+        k: &DeviceF16Tensor,
+        k_off: usize,
+        sk: F16SdpaStrides,
+        v: &DeviceF16Tensor,
+        v_off: usize,
+        sv: F16SdpaStrides,
+        out: &mut DeviceF16Tensor,
+        o_off: usize,
+        so: F16SdpaStrides,
+        write_lse: bool,
+    ) -> Result<()> {
+        self.cuda.owns_f16(q)?;
+        self.cuda.owns_f16(k)?;
+        self.cuda.owns_f16(v)?;
+        self.cuda.owns_f16(out)?;
+        let query = self.query_dims();
+        if query.contains(&0) {
+            return Ok(());
+        }
+        let kv = self.kv_dims();
+        sq.check_view(query, q_off, q.shape().len(), false)?;
+        sk.check_view(kv, k_off, k.shape().len(), false)?;
+        sv.check_view(kv, v_off, v.shape().len(), false)?;
+        so.check_view(query, o_off, out.shape().len(), true)?;
+        let lse_ptr = if write_lse {
+            self.lse
+                .as_mut()
+                .map_or(std::ptr::null_mut(), DeviceTensor::write)
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: the device session and all view spans are checked; output views are injective.
+        check(unsafe {
+            fa_cuda_sdpa_f16_fwd(
+                self.cuda.session.ptr(),
+                self.spec.batch() as u64,
+                self.spec.num_heads() as u64,
+                self.spec.num_kv_heads() as u64,
+                self.spec.seq_q() as u64,
+                self.spec.seq_k() as u64,
+                self.spec.head_dim() as u64,
+                self.spec.scale(),
+                i32::from(self.spec.is_causal()),
+                q.read().add(q_off),
+                sq,
+                k.read().add(k_off),
+                sk,
+                v.read().add(v_off),
+                sv,
+                out.write().add(o_off),
+                so,
+                lse_ptr,
+            )
+        })
+    }
+
+    /// Zero-copy strided forward supporting `[B, T, H, D]` and fused `[B, T, H_q+2*H_kv, D]` QKV views.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_strided(
+        &mut self,
+        q: &DeviceF16Tensor,
+        q_off: usize,
+        sq: F16SdpaStrides,
+        k: &DeviceF16Tensor,
+        k_off: usize,
+        sk: F16SdpaStrides,
+        v: &DeviceF16Tensor,
+        v_off: usize,
+        sv: F16SdpaStrides,
+        out: &mut DeviceF16Tensor,
+        o_off: usize,
+        so: F16SdpaStrides,
+    ) -> Result<()> {
+        self.forward_strided_inner(
+            q, q_off, sq, k, k_off, sk, v, v_off, sv, out, o_off, so, true,
+        )
+    }
+
+    /// Zero-copy strided inference forward without writing LSE.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_strided_infer(
+        &mut self,
+        q: &DeviceF16Tensor,
+        q_off: usize,
+        sq: F16SdpaStrides,
+        k: &DeviceF16Tensor,
+        k_off: usize,
+        sk: F16SdpaStrides,
+        v: &DeviceF16Tensor,
+        v_off: usize,
+        sv: F16SdpaStrides,
+        out: &mut DeviceF16Tensor,
+        o_off: usize,
+        so: F16SdpaStrides,
+    ) -> Result<()> {
+        self.forward_strided_inner(
+            q, q_off, sq, k, k_off, sk, v, v_off, sv, out, o_off, so, false,
+        )
+    }
+
+    /// Zero-copy strided backward supporting `[B, T, H, D]` and fused QKV buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn backward_strided(
+        &mut self,
+        q: &DeviceF16Tensor,
+        q_off: usize,
+        sq: F16SdpaStrides,
+        k: &DeviceF16Tensor,
+        k_off: usize,
+        sk: F16SdpaStrides,
+        v: &DeviceF16Tensor,
+        v_off: usize,
+        sv: F16SdpaStrides,
+        o: &DeviceF16Tensor,
+        o_off: usize,
+        so: F16SdpaStrides,
+        dout: &DeviceF16Tensor,
+        do_off: usize,
+        sdo: F16SdpaStrides,
+        dq: &mut DeviceF16Tensor,
+        dq_off: usize,
+        sdq: F16SdpaStrides,
+        dk: &mut DeviceF16Tensor,
+        dk_off: usize,
+        sdk: F16SdpaStrides,
+        dv: &mut DeviceF16Tensor,
+        dv_off: usize,
+        sdv: F16SdpaStrides,
+        mode: GradientMode,
+    ) -> Result<()> {
+        if self.lse.is_none() || self.d_row.is_none() {
+            return Err(invalid(
+                "F16SdpaPlan::new_inference does not retain backward LSE/D_row workspace",
+            ));
+        }
+        self.cuda.owns_f16(q)?;
+        self.cuda.owns_f16(k)?;
+        self.cuda.owns_f16(v)?;
+        self.cuda.owns_f16(o)?;
+        self.cuda.owns_f16(dout)?;
+        self.cuda.owns_f16(dq)?;
+        self.cuda.owns_f16(dk)?;
+        self.cuda.owns_f16(dv)?;
+        let query = self.query_dims();
+        if query.contains(&0) {
+            return Ok(());
+        }
+        let kv = self.kv_dims();
+        sq.check_view(query, q_off, q.shape().len(), false)?;
+        sk.check_view(kv, k_off, k.shape().len(), false)?;
+        sv.check_view(kv, v_off, v.shape().len(), false)?;
+        so.check_view(query, o_off, o.shape().len(), false)?;
+        sdo.check_view(query, do_off, dout.shape().len(), false)?;
+        sdq.check_view(query, dq_off, dq.shape().len(), true)?;
+        sdk.check_view(kv, dk_off, dk.shape().len(), true)?;
+        sdv.check_view(kv, dv_off, dv.shape().len(), true)?;
+        let acc = i32::from(mode == GradientMode::Accumulate);
+        let lse_ptr = self.lse.as_ref().unwrap().read();
+        let d_row_ptr = self.d_row.as_mut().unwrap().write();
+        if let Some(dq_accum) = self.dq_accum.as_mut() {
+            // SAFETY: validated session ownership, non-aliasing slices within buffers, and LSE/D_row/dQ_accum workspace.
+            return check(unsafe {
+                fa_cuda_sdpa_f16_bwd_fused(
+                    self.cuda.session.ptr(),
+                    self.spec.batch() as u64,
+                    self.spec.num_heads() as u64,
+                    self.spec.num_kv_heads() as u64,
+                    self.spec.seq_q() as u64,
+                    self.spec.seq_k() as u64,
+                    self.spec.head_dim() as u64,
+                    self.spec.scale(),
+                    i32::from(self.spec.is_causal()),
+                    q.read().add(q_off),
+                    sq,
+                    k.read().add(k_off),
+                    sk,
+                    v.read().add(v_off),
+                    sv,
+                    o.read().add(o_off),
+                    so,
+                    dout.read().add(do_off),
+                    sdo,
+                    lse_ptr,
+                    d_row_ptr,
+                    dq_accum.write(),
+                    dq.write().add(dq_off),
+                    sdq,
+                    dk.write().add(dk_off),
+                    sdk,
+                    dv.write().add(dv_off),
+                    sdv,
+                    acc,
+                    acc,
+                    acc,
+                )
+            });
+        }
+        // SAFETY: validated session ownership, non-aliasing slices within buffers, and LSE/D_row workspace.
+        check(unsafe {
+            fa_cuda_sdpa_f16_bwd(
+                self.cuda.session.ptr(),
+                self.spec.batch() as u64,
+                self.spec.num_heads() as u64,
+                self.spec.num_kv_heads() as u64,
+                self.spec.seq_q() as u64,
+                self.spec.seq_k() as u64,
+                self.spec.head_dim() as u64,
+                self.spec.scale(),
+                i32::from(self.spec.is_causal()),
+                q.read().add(q_off),
+                sq,
+                k.read().add(k_off),
+                sk,
+                v.read().add(v_off),
+                sv,
+                o.read().add(o_off),
+                so,
+                dout.read().add(do_off),
+                sdo,
+                lse_ptr,
+                d_row_ptr,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dq.write().add(dq_off),
+                sdq,
+                dk.write().add(dk_off),
+                sdk,
+                dv.write().add(dv_off),
+                sdv,
+                acc,
+                acc,
+                acc,
             )
         })
     }
@@ -1406,6 +2688,23 @@ impl Bf16NormPlan {
             dw_partials,
         })
     }
+    pub fn workspace_bytes(&self) -> usize {
+        self.dw_partials.shape().len() * size_of::<f32>()
+    }
+    fn check_matrix_len(&self, tensor: &DeviceBf16Tensor, label: &str) -> Result<()> {
+        let expected = self
+            .rows
+            .checked_mul(self.cols)
+            .ok_or_else(|| invalid("Bf16NormPlan element count overflow"))?;
+        if tensor.shape().len() != expected {
+            return Err(invalid(format!(
+                "Bf16NormPlan {label} element count {} != {}",
+                tensor.shape().len(),
+                expected
+            )));
+        }
+        Ok(())
+    }
     pub fn rmsnorm_forward(
         &self,
         x: &DeviceBf16Tensor,
@@ -1415,6 +2714,8 @@ impl Bf16NormPlan {
     ) -> Result<()> {
         self.cuda.owns_bf16(x)?;
         self.cuda.owns_bf16(y)?;
+        self.check_matrix_len(x, "x")?;
+        self.check_matrix_len(y, "y")?;
         if let Some(w) = weight {
             self.cuda.owns_bf16(w)?;
             w.shape().expect(&[self.cols])?;
@@ -1455,9 +2756,18 @@ impl Bf16NormPlan {
         self.cuda.owns_bf16(b)?;
         self.cuda.owns_bf16(residual_out)?;
         self.cuda.owns_bf16(y)?;
+        self.check_matrix_len(a, "a")?;
+        self.check_matrix_len(b, "b")?;
+        self.check_matrix_len(residual_out, "residual_out")?;
+        self.check_matrix_len(y, "y")?;
+        if let Some(w) = weight {
+            self.cuda.owns_bf16(w)?;
+            w.shape().expect(&[self.cols])?;
+        }
         let inv_ptr = match inv_rms {
             Some(r) => {
                 self.cuda.owns(r)?;
+                r.shape().expect(&[self.rows])?;
                 r.write()
             }
             None => std::ptr::null_mut(),
@@ -1493,9 +2803,21 @@ impl Bf16NormPlan {
         self.cuda.owns_bf16(x)?;
         self.cuda.owns_bf16(dy)?;
         self.cuda.owns_bf16(dx)?;
+        self.check_matrix_len(x, "x")?;
+        self.check_matrix_len(dy, "dy")?;
+        self.check_matrix_len(dx, "dx")?;
+        if let Some(w) = weight {
+            self.cuda.owns_bf16(w)?;
+            w.shape().expect(&[self.cols])?;
+        }
+        if let Some(r) = inv_rms {
+            self.cuda.owns(r)?;
+            r.shape().expect(&[self.rows])?;
+        }
         let dw_ptr = match dweight_f32 {
             Some(dw) => {
                 self.cuda.owns(dw)?;
+                dw.shape().expect(&[self.cols])?;
                 dw.write()
             }
             None => std::ptr::null_mut(),
@@ -1522,6 +2844,8 @@ impl Bf16NormPlan {
     pub fn layernorm_forward(&self, x: &DeviceBf16Tensor, y: &mut DeviceBf16Tensor) -> Result<()> {
         self.cuda.owns_bf16(x)?;
         self.cuda.owns_bf16(y)?;
+        self.check_matrix_len(x, "x")?;
+        self.check_matrix_len(y, "y")?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_layernorm_fwd(
@@ -1544,6 +2868,9 @@ impl Bf16NormPlan {
         self.cuda.owns_bf16(x)?;
         self.cuda.owns_bf16(dy)?;
         self.cuda.owns_bf16(dx)?;
+        self.check_matrix_len(x, "x")?;
+        self.check_matrix_len(dy, "dy")?;
+        self.check_matrix_len(dx, "dx")?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_layernorm_bwd(
@@ -1580,6 +2907,13 @@ impl Bf16SoftmaxPlan {
     pub fn forward(&self, x: &DeviceBf16Tensor, y: &mut DeviceBf16Tensor) -> Result<()> {
         self.cuda.owns_bf16(x)?;
         self.cuda.owns_bf16(y)?;
+        let expected = self
+            .rows
+            .checked_mul(self.cols)
+            .ok_or_else(|| invalid("Bf16SoftmaxPlan element count overflow"))?;
+        if x.shape().len() != expected || y.shape().len() != expected {
+            return Err(invalid("Bf16SoftmaxPlan tensor size mismatch"));
+        }
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_softmax_fwd(
@@ -1601,6 +2935,16 @@ impl Bf16SoftmaxPlan {
         self.cuda.owns_bf16(y)?;
         self.cuda.owns_bf16(dy)?;
         self.cuda.owns_bf16(dx)?;
+        let expected = self
+            .rows
+            .checked_mul(self.cols)
+            .ok_or_else(|| invalid("Bf16SoftmaxPlan element count overflow"))?;
+        if y.shape().len() != expected
+            || dy.shape().len() != expected
+            || dx.shape().len() != expected
+        {
+            return Err(invalid("Bf16SoftmaxPlan backward tensor size mismatch"));
+        }
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_softmax_bwd(
@@ -1636,6 +2980,16 @@ impl Bf16SwiGluPlan {
     pub fn forward(&self, gate_up: &DeviceBf16Tensor, out: &mut DeviceBf16Tensor) -> Result<()> {
         self.cuda.owns_bf16(gate_up)?;
         self.cuda.owns_bf16(out)?;
+        let out_len = self
+            .rows
+            .checked_mul(self.hidden)
+            .ok_or_else(|| invalid("Bf16SwiGluPlan element count overflow"))?;
+        let gu_len = out_len
+            .checked_mul(2)
+            .ok_or_else(|| invalid("Bf16SwiGluPlan gate_up count overflow"))?;
+        if gate_up.shape().len() != gu_len || out.shape().len() != out_len {
+            return Err(invalid("Bf16SwiGluPlan forward tensor size mismatch"));
+        }
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_swiglu_fwd(
@@ -1656,6 +3010,19 @@ impl Bf16SwiGluPlan {
         self.cuda.owns_bf16(gate_up)?;
         self.cuda.owns_bf16(dout)?;
         self.cuda.owns_bf16(dgate_up)?;
+        let out_len = self
+            .rows
+            .checked_mul(self.hidden)
+            .ok_or_else(|| invalid("Bf16SwiGluPlan element count overflow"))?;
+        let gu_len = out_len
+            .checked_mul(2)
+            .ok_or_else(|| invalid("Bf16SwiGluPlan gate_up count overflow"))?;
+        if gate_up.shape().len() != gu_len
+            || dout.shape().len() != out_len
+            || dgate_up.shape().len() != gu_len
+        {
+            return Err(invalid("Bf16SwiGluPlan backward tensor size mismatch"));
+        }
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_swiglu_bwd(
@@ -1693,6 +3060,9 @@ impl Bf16RopePlan {
     }
     pub fn spec(&self) -> &RopeSpec {
         &self.spec
+    }
+    pub fn workspace_bytes(&self) -> usize {
+        (self.cos_dev.shape().len() + self.sin_dev.shape().len()) * size_of::<f32>()
     }
     pub fn forward(&self, x: &DeviceBf16Tensor, out: &mut DeviceBf16Tensor) -> Result<()> {
         self.run_contiguous(x, out, false, false)
@@ -1762,12 +3132,30 @@ impl Bf16RopePlan {
         let b = self.spec.batch();
         let t = self.spec.seq_len();
         let d = self.spec.head_dim();
+        let end_head = head_start
+            .checked_add(heads)
+            .ok_or_else(|| invalid("BF16 RoPE head slice overflow"))?;
+        if end_head > h_tot {
+            return Err(invalid("BF16 RoPE head slice exceeds h_tot"));
+        }
+        let needed = b
+            .checked_mul(t)
+            .and_then(|v| v.checked_mul(h_tot))
+            .and_then(|v| v.checked_mul(d))
+            .ok_or_else(|| invalid("BF16 RoPE QKV element count overflow"))?;
+        if qkv.shape().len() < needed {
+            return Err(invalid(
+                "BF16 RoPE QKV tensor shorter than [B, T, H_tot, D]",
+            ));
+        }
+        if b == 0 || heads == 0 || t == 0 {
+            return Ok(());
+        }
         let s = Bf16SdpaStrides::bthd(t, h_tot, d);
-        // SAFETY: offset lies strictly inside the allocated BF16 device tensor.
+        // SAFETY: offset lies strictly inside the validated BF16 device tensor.
         let ptr = unsafe { qkv.write().add(head_start * d) };
         // SAFETY: in-place rotation reads `(col, col+half)` into registers before writing back;
-        // every thread owns a unique `(b, h, t, col)` pair.
-        // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
+        // every thread owns a unique `(b, h, t, col)` pair; bounds validated above.
         check(unsafe {
             fa_cuda_bf16_rope_run(
                 self.cuda.session.ptr(),
@@ -1814,6 +3202,13 @@ impl Bf16EmbeddingPlan {
         self.cuda.owns_bf16(table_bf16)?;
         self.cuda.owns_index(indices)?;
         self.cuda.owns_bf16(out_bf16)?;
+        table_bf16
+            .shape()
+            .expect(&[self.spec.vocab_size(), self.spec.embed_dim()])?;
+        indices.shape().expect(self.spec.index_shape().dims())?;
+        if out_bf16.shape().len() != self.spec.output_shape().len() {
+            return Err(invalid("Bf16EmbeddingPlan output size mismatch"));
+        }
         indices.validate_range(self.spec.vocab_size(), None)?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
@@ -1838,6 +3233,13 @@ impl Bf16EmbeddingPlan {
         self.cuda.owns_index(indices)?;
         self.cuda.owns_bf16(upstream_bf16)?;
         self.cuda.owns(grad_table_f32)?;
+        indices.shape().expect(self.spec.index_shape().dims())?;
+        if upstream_bf16.shape().len() != self.spec.output_shape().len() {
+            return Err(invalid("Bf16EmbeddingPlan upstream size mismatch"));
+        }
+        grad_table_f32
+            .shape()
+            .expect(&[self.spec.vocab_size(), self.spec.embed_dim()])?;
         indices.validate_range(self.spec.vocab_size(), None)?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
@@ -1876,6 +3278,12 @@ impl Bf16CrossEntropyPlan {
             row_losses: cuda.zeros([n])?,
             row_valid: cuda.zeros([n])?,
         })
+    }
+    pub fn workspace_bytes(&self) -> usize {
+        (self.active_count.shape().len()
+            + self.row_losses.shape().len()
+            + self.row_valid.shape().len())
+            * size_of::<f32>()
     }
     pub fn forward(
         &mut self,
@@ -1999,6 +3407,8 @@ impl Bf16DropoutPlan {
     pub fn forward(&self, x: &DeviceBf16Tensor, y: &mut DeviceBf16Tensor, step: u64) -> Result<()> {
         self.cuda.owns_bf16(x)?;
         self.cuda.owns_bf16(y)?;
+        x.shape().expect(self.spec.shape().dims())?;
+        y.shape().expect(self.spec.shape().dims())?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_dropout_fwd(
@@ -2021,6 +3431,8 @@ impl Bf16DropoutPlan {
     ) -> Result<()> {
         self.cuda.owns_bf16(dy)?;
         self.cuda.owns_bf16(dx)?;
+        dy.shape().expect(self.spec.shape().dims())?;
+        dx.shape().expect(self.spec.shape().dims())?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe {
             fa_cuda_bf16_dropout_bwd(
@@ -2048,6 +3460,17 @@ pub struct CudaGradScaler {
 }
 
 impl CudaGradScaler {
+    pub fn from_config(cuda: &Cuda, config: GradScalerConfig) -> Result<Self> {
+        config.validate()?;
+        Self::new(
+            cuda,
+            config.init_scale,
+            config.growth_factor,
+            config.backoff_factor,
+            config.growth_interval,
+        )
+    }
+
     pub fn new(
         cuda: &Cuda,
         init_scale: f32,
@@ -2072,10 +3495,41 @@ impl CudaGradScaler {
             ptr: nonnull(ptr)?,
         })
     }
+
+    pub(crate) fn same_session(&self, cuda: &Cuda) -> bool {
+        Rc::ptr_eq(&self.cuda.session, &cuda.session)
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+
+    pub(crate) fn ptrs(&self) -> Result<(*mut u32, *const f32)> {
+        let mut found_inf = std::ptr::null_mut();
+        let mut inv_scale = std::ptr::null();
+        // SAFETY: owned live device GradScaler allocation; native returns persistent interior field pointers.
+        check(unsafe {
+            fa_cuda_grad_scaler_ptrs(self.ptr.as_ptr(), &mut found_inf, &mut inv_scale)
+        })?;
+        Ok((found_inf, inv_scale))
+    }
+
+    pub(crate) fn prepare_step_seed(&self, seed_f32_out: *mut f32) -> Result<()> {
+        // SAFETY: live session, owned scaler allocation, and validated 1-float device seed buffer.
+        check(unsafe {
+            fa_cuda_grad_scaler_prepare_step(
+                self.cuda.session.ptr(),
+                self.ptr.as_ptr(),
+                seed_f32_out,
+            )
+        })
+    }
+
     pub fn reset_step(&self) -> Result<()> {
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe { fa_cuda_grad_scaler_reset(self.cuda.session.ptr(), self.ptr.as_ptr()) })
     }
+
     pub fn unscale_and_check(&self, grad_f32: &mut DeviceTensor) -> Result<()> {
         self.cuda.owns(grad_f32)?;
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
@@ -2088,10 +3542,12 @@ impl CudaGradScaler {
             )
         })
     }
+
     pub fn update(&self) -> Result<()> {
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe { fa_cuda_grad_scaler_update(self.cuda.session.ptr(), self.ptr.as_ptr()) })
     }
+
     pub fn read_state(&self) -> Result<(f32, bool)> {
         let (mut scale, mut found_inf) = (0.0f32, 0u32);
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
@@ -2105,6 +3561,49 @@ impl CudaGradScaler {
         })?;
         Ok((scale, found_inf != 0))
     }
+
+    /// Synchronize stream and return full scaler state (`scale`, `growth_tracker`, `found_inf`, `overflow_count`).
+    pub fn state(&self) -> Result<GradScalerState> {
+        let (mut scale, mut growth_tracker, mut found_inf, mut overflow_count) =
+            (0.0f32, 0i32, 0u32, 0u64);
+        // SAFETY: live session and owned scaler allocation.
+        check(unsafe {
+            fa_cuda_grad_scaler_read_state_full(
+                self.cuda.session.ptr(),
+                self.ptr.as_ptr(),
+                &mut scale,
+                &mut growth_tracker,
+                &mut found_inf,
+                &mut overflow_count,
+            )
+        })?;
+        Ok(GradScalerState {
+            scale,
+            growth_tracker,
+            found_inf: found_inf != 0,
+            overflow_count,
+        })
+    }
+
+    /// Restore dynamic loss scaler state (`scale`, `growth_tracker`, `overflow_count`) on device.
+    pub fn set_state(
+        &mut self,
+        scale: f32,
+        growth_tracker: i32,
+        overflow_count: u64,
+    ) -> Result<()> {
+        // SAFETY: live session and owned scaler allocation.
+        check(unsafe {
+            fa_cuda_grad_scaler_set_state(
+                self.cuda.session.ptr(),
+                self.ptr.as_ptr(),
+                scale,
+                growth_tracker,
+                overflow_count,
+            )
+        })
+    }
+
     pub(crate) fn found_inf_ptr(&self) -> *const u32 {
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         unsafe { fa_cuda_grad_scaler_found_inf_ptr(self.ptr.as_ptr()) }
@@ -2175,6 +3674,17 @@ impl Bf16MasterAdamW {
     pub fn step_count(&self) -> u64 {
         self.step_count
     }
+    /// Exact device bytes owned by optimizer state (`m`, `v`, device control block & clip partials).
+    pub fn state_bytes(&self) -> usize {
+        let mv: usize = self
+            .m
+            .iter()
+            .zip(&self.v)
+            .map(|(m, v)| (m.shape().len() + v.shape().len()) * size_of::<f32>())
+            .sum();
+        let ctrl_bytes = 16usize + (self.total_partials as usize) * size_of::<f64>();
+        mv + ctrl_bytes
+    }
     pub fn set_lr(&mut self, lr: f32) -> Result<()> {
         if !lr.is_finite() || lr < 0.0 {
             return Err(invalid("AdamW lr must be finite and nonnegative"));
@@ -2197,6 +3707,22 @@ impl Bf16MasterAdamW {
             || grads_f32.len() != self.m.len()
         {
             return Err(invalid("Bf16MasterAdamW parameter list length mismatch"));
+        }
+        for i in 0..self.m.len() {
+            self.cuda.owns(&master_f32[i])?;
+            self.cuda.owns_bf16(&mirror_bf16[i])?;
+            self.cuda.owns(&grads_f32[i])?;
+            let expected = self.m[i].shape().dims();
+            master_f32[i].shape().expect(expected)?;
+            mirror_bf16[i].shape().expect(expected)?;
+            grads_f32[i].shape().expect(expected)?;
+        }
+        if let Some(sc) = scaler {
+            if !Rc::ptr_eq(&self.cuda.session, &sc.cuda.session) {
+                return Err(invalid(
+                    "CudaGradScaler belongs to a different CUDA session",
+                ));
+            }
         }
         // SAFETY: session ownership, shapes, and exclusive output buffers are validated.
         check(unsafe { fa_cuda_adamw_bump_step(self.cuda.session.ptr(), self.ctrl.as_ptr()) })?;
@@ -2348,6 +3874,34 @@ impl Drop for CaptureAbortGuard {
             // SAFETY: sole owner retains live CUDA session; native syncs before release.
             unsafe { fa_cuda_capture_abort(self.0) }
         }
+    }
+}
+
+/// Exact componentized device memory accounting for [`Bf16AudioTransformerTrainer`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bf16TrainerResources {
+    pub master_weights_bytes: usize,
+    pub mirror_weights_bytes: usize,
+    pub gradient_bytes: usize,
+    pub optimizer_state_bytes: usize,
+    pub saved_activations_bytes: usize,
+    pub arena_scratch_bytes: usize,
+    pub plan_workspace_bytes: usize,
+    pub vendor_workspace_bytes: usize,
+}
+
+impl Bf16TrainerResources {
+    pub fn weights_bytes(&self) -> usize {
+        self.master_weights_bytes + self.mirror_weights_bytes
+    }
+    pub fn total_device_bytes(&self) -> usize {
+        self.weights_bytes()
+            + self.gradient_bytes
+            + self.optimizer_state_bytes
+            + self.saved_activations_bytes
+            + self.arena_scratch_bytes
+            + self.plan_workspace_bytes
+            + self.vendor_workspace_bytes
     }
 }
 
@@ -2587,6 +4141,68 @@ impl Bf16AudioTransformerTrainer {
 
     pub fn config(&self) -> Bf16AudioTransformerConfig {
         self.cfg
+    }
+    /// Exact device byte breakdown across weights, gradients, optimizer state, saved activations,
+    /// backward scratch, operator plan workspaces, and session static vendor workspace.
+    pub fn resources(&self) -> Bf16TrainerResources {
+        let f32_bytes = |t: &DeviceTensor| t.shape().len() * size_of::<f32>();
+        let bf16_bytes = |t: &DeviceBf16Tensor| t.shape().len() * size_of::<u16>();
+        let i64_bytes = |t: &DeviceIndexTensor| t.shape().len() * size_of::<i64>();
+
+        let master_weights_bytes: usize = self.master_f32.iter().map(f32_bytes).sum();
+        let mirror_weights_bytes: usize = self.mirror_bf16.iter().map(bf16_bytes).sum();
+        let gradient_bytes: usize = self.grads_f32.iter().map(f32_bytes).sum();
+        let optimizer_state_bytes = self.optim.state_bytes();
+
+        let saved_activations_bytes = i64_bytes(&self.input_ids)
+            + i64_bytes(&self.target_ids)
+            + f32_bytes(&self.loss_scalar)
+            + self.x_in.iter().map(bf16_bytes).sum::<usize>()
+            + self.x_norm1.iter().map(bf16_bytes).sum::<usize>()
+            + self.inv_rms1.iter().map(f32_bytes).sum::<usize>()
+            + self.qkv.iter().map(bf16_bytes).sum::<usize>()
+            + self.attn_out.iter().map(bf16_bytes).sum::<usize>()
+            + self.res1.iter().map(bf16_bytes).sum::<usize>()
+            + self.x_norm2.iter().map(bf16_bytes).sum::<usize>()
+            + self.inv_rms2.iter().map(f32_bytes).sum::<usize>()
+            + self.gate_up.iter().map(bf16_bytes).sum::<usize>()
+            + self.swiglu.iter().map(bf16_bytes).sum::<usize>()
+            + bf16_bytes(&self.x_final)
+            + bf16_bytes(&self.h_final)
+            + f32_bytes(&self.inv_rms_final)
+            + bf16_bytes(&self.logits);
+
+        let arena_scratch_bytes = bf16_bytes(&self.dlogits)
+            + bf16_bytes(&self.dres)
+            + bf16_bytes(&self.dnorm)
+            + bf16_bytes(&self.dswiglu)
+            + bf16_bytes(&self.dgate_up)
+            + bf16_bytes(&self.dattn_out)
+            + bf16_bytes(&self.dqkv)
+            + bf16_bytes(&self.proj_tmp);
+
+        let plan_workspace_bytes = self.norm_plan.workspace_bytes()
+            + self.rope_plan.workspace_bytes()
+            + self
+                .sdpa_plans
+                .iter()
+                .map(Bf16SdpaPlan::workspace_bytes)
+                .sum::<usize>()
+            + self.ce_plan.workspace_bytes();
+
+        // Session-owned static cuBLAS workspace (8 MiB) + reduce scratch (32 KiB) from native/cuda_backend.h.
+        let vendor_workspace_bytes = 16 * 1024 * 1024 + 32 * 256 * size_of::<f32>();
+
+        Bf16TrainerResources {
+            master_weights_bytes,
+            mirror_weights_bytes,
+            gradient_bytes,
+            optimizer_state_bytes,
+            saved_activations_bytes,
+            arena_scratch_bytes,
+            plan_workspace_bytes,
+            vendor_workspace_bytes,
+        }
     }
     pub fn has_captured_graph(&self) -> bool {
         self.captured.is_some()

@@ -25,6 +25,23 @@ framework and standalone C++ inference-engine comparisons as described in the
 Use the [Step Measurement Receipt](plan-phases-a-d.md#7-mandatory-measure-every-step-protocol)
 to record correctness, before/after results, and the hardware and resource measurements.
 
+### Receipt ledger, measured ceilings, and parity discipline
+
+For Phase A–D campaigns, write one append-only publication receipt to
+`benchmarks/receipts/v1/<suite-stratum-id>/<run-id>.json` after the measurement gates
+pass. Follow the [benchmark publication receipt v1](benchmark-receipt-v1.md) contract
+and the operational rules adopted from [modelos-reference-study-v1.md](modelos-reference-study-v1.md#53-append-only-lean-receipt-ledger-benchmarksindexjsonl-measured-ceilings-and-algorithm-parity-first):
+
+- **Measured stratum ceilings ("Budget first"):** Anchor roofline efficiency percentages to **measured** device/link bandwidths on the active stratum (e.g., actual Colab `L4`/`A100`/`T4`/`G4` copy bandwidth and Intel AVX2 STREAM bandwidth) alongside nominal datasheet peaks. Treat byte-floor timings as optimistic lower bounds, never additive wall-time partitions.
+- **Algorithm parity before micro-tuning:** Before tuning an operator or graph stage against PyTorch, verify that algorithmic tiling, layout, fusion scope, and graph-capture boundaries match or intentionally differ from the strongest compatible PyTorch mode. Where non-associative GPU/CPU reductions exhibit run-to-run spread, report PyTorch's self-repeatability spread alongside cross-framework parity bounds.
+- **Append-only publication receipts:** Keep one JSON receipt per run, use stable suite/stratum IDs, publish only metrics explicitly marked `publish: true`, and record OOM or aborted runs as `unscored` without zero-valued measurements. The website selects the latest eligible current receipt by `measured_at`.
+
+Historical cleanup on 2026-12-22 converted the 16 website-registered latest records to
+receipt v1 and removed the contents of `benchmarks/results/`. Their compact values and
+original source digests remain in `benchmarks/receipts/v1/`. Retired raw samples,
+profiler streams, archives, and unregistered historical experiments cannot be recovered
+from these receipts.
+
 ## Existing benchmark protocols
 
 The [complete training-step protocol](training-characterization-v1.md) separately
@@ -153,16 +170,10 @@ All gates must pass for one preselected candidate in one campaign. This intersec
 of gates avoids promoting a candidate with an unresolved guard; it is not a guarantee
 over arbitrary workloads or repeated future selection campaigns.
 
-```sh
-python3 tools/assess_candidate.py \
-  benchmarks/results/2026-10-16-intel-confirm-1/comparison.json \
-  benchmarks/results/2026-10-16-intel-confirm-2/comparison.json \
-  benchmarks/results/2026-10-16-intel-confirm-3/comparison.json \
-  --output /tmp/intel-assessment.json
-```
-
-The NVIDIA candidate passed; the Intel result is inconclusive because the short-STFT
-interval narrowly misses its guard. Keep the Intel anchor and review measurement
+The historical NVIDIA candidate passed; the Intel result was inconclusive because the
+short-STFT interval narrowly missed its guard. Raw paired samples for this campaign
+were retired on 2026-12-22, so its interval cannot be recomputed from publication
+receipts. Keep the Intel anchor and review measurement
 precision before any new campaign. A longer per-case timing window must be specified
 in advance and applied to both implementations. Do not simply add runs until the gate
 passes. Rebuilt or relocated artifacts may have new binary hashes: collect a fresh
@@ -176,7 +187,7 @@ The collector checks artifact identity and applies the counts to both Rust binar
 and PyTorch; the assessor checks the saved profile hash, actual counts and paired order.
 This is a new measurement context, with its own three executions and preserved evidence.
 Collection is complete: short STFT passes, but projection GEMM remains unresolved.
-The [assessment](../benchmarks/results/2026-10-16-intel-long-v1-assessment.json) retains
+The assessment (historical raw artifact removed 2026-12-22) retains
 the original MKL anchor; see progress for the intervals and remaining control gap.
 
 ## Complete-model characterization

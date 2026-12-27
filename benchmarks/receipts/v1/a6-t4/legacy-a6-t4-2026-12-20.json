@@ -1,0 +1,328 @@
+{
+  "schema_version": 1,
+  "id": "a6-t4",
+  "run_id": "legacy-a6-t4-2026-12-20",
+  "measured_at": "2026-12-20T00:00:00Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "unrecorded-historical",
+  "protocol_id": "legacy-a6-t4",
+  "stratum": "Tesla T4",
+  "boundary": "FP16 training steps and operators",
+  "source": "benchmarks/results/2026-12-20-a6-t4-l4-confirm/a6_t4_out/a6_t4_bench.json",
+  "source_sha256": "6c1d938523cccbfd1cebbcdad3fab057f352ac853caca624b1c2c440d5222efe",
+  "context": {
+    "timestamp_precision": "date",
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "blocks": 3,
+    "warmup": 10,
+    "iters": 40,
+    "suite": "A6 · FP16 training and operators",
+    "comparison_label": "PyTorch",
+    "source_retained": false
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "f16_mlp",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 338.407,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP FP16",
+          "precision": "as-recorded",
+          "latency": 604.583000040293,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 1987.1060001150909,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_swiglu",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2822.916,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP FP16",
+          "precision": "as-recorded",
+          "latency": 3076.2520000280347,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 4003.5689999058377,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_transformer",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3188.75,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP FP16",
+          "precision": "as-recorded",
+          "latency": 3682.0520001583645,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 4524.61999998377,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_conv1d",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1476.208,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch AMP FP16",
+          "precision": "as-recorded",
+          "latency": 1594.6769999573007,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 2858.4710000814084,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_gemv_m1",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 34.99,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16",
+          "precision": "as-recorded",
+          "latency": 36.59937500799515,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 39.24106249542092,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_gemv_m4",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 42.803,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16",
+          "precision": "as-recorded",
+          "latency": 53.45168749215645,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 57.898187492355646,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d64_t1024_infer",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 415.564,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16",
+          "precision": "as-recorded",
+          "latency": 539.6520000431337,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 577.4360001851164,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d64_t1024_train",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1358.267,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16",
+          "precision": "as-recorded",
+          "latency": 2255.4199999831326,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 1967.0640001550055,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d128_t1024_infer",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 588.33,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16",
+          "precision": "as-recorded",
+          "latency": 1131.20500009245,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 1230.041000098936,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "f16_sdpa_d128_t1024_train",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 2972.715,
+          "role": "outcome",
+          "publish": true
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16",
+          "precision": "as-recorded",
+          "latency": 3985.305000014705,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "PyTorch FP16 eager",
+          "precision": "as-recorded",
+          "latency": 4060.9529999073857,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

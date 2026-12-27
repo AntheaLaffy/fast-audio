@@ -514,6 +514,93 @@ fn exp_tile_in_place(buf: &mut [f32]) {
     }
 }
 
+#[cfg(all(feature = "mkl", target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn sdpa_scale_and_max_avx2(s_row: &mut [f32], valid_c: usize, scale: f32) -> f32 {
+    use std::arch::x86_64::*;
+    let c8 = valid_c & !7;
+    let vscale = _mm256_set1_ps(scale);
+    let ptr = s_row.as_mut_ptr();
+    // SAFETY: `c8 <= valid_c <= s_row.len()`, and AVX2+FMA are enabled.
+    unsafe {
+        let mut vmax = _mm256_set1_ps(f32::NEG_INFINITY);
+        let mut vnan = _mm256_setzero_ps();
+        let mut c = 0;
+        while c < c8 {
+            let vs = _mm256_mul_ps(_mm256_loadu_ps(ptr.add(c)), vscale);
+            _mm256_storeu_ps(ptr.add(c), vs);
+            vnan = _mm256_or_ps(vnan, _mm256_cmp_ps::<_CMP_UNORD_Q>(vs, vs));
+            vmax = _mm256_max_ps(vmax, vs);
+            c += 8;
+        }
+        let mut m_tile = if c8 > 0 {
+            if _mm256_movemask_ps(vnan) != 0 {
+                f32::NAN
+            } else {
+                let hi = _mm256_extractf128_ps::<1>(vmax);
+                let lo = _mm256_castps256_ps128(vmax);
+                let m128 = _mm_max_ps(lo, hi);
+                let shuf = _mm_movehdup_ps(m128);
+                let maxs = _mm_max_ps(m128, shuf);
+                let shuf2 = _mm_movehl_ps(maxs, maxs);
+                _mm_cvtss_f32(_mm_max_ss(maxs, shuf2))
+            }
+        } else {
+            f32::NEG_INFINITY
+        };
+        for j in c8..valid_c {
+            let sc = *ptr.add(j) * scale;
+            *ptr.add(j) = sc;
+            if sc > m_tile || sc.is_nan() {
+                m_tile = sc;
+            }
+        }
+        m_tile
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn scale_slice_avx2(dst: &mut [f32], factor: f32) {
+    use std::arch::x86_64::*;
+    let n = dst.len();
+    let ptr = dst.as_mut_ptr();
+    let vf = _mm256_set1_ps(factor);
+    let mut i = 0;
+    // SAFETY: all offsets stay strictly within `dst[..n]`.
+    unsafe {
+        while i + 16 <= n {
+            let v0 = _mm256_mul_ps(_mm256_loadu_ps(ptr.add(i)), vf);
+            let v1 = _mm256_mul_ps(_mm256_loadu_ps(ptr.add(i + 8)), vf);
+            _mm256_storeu_ps(ptr.add(i), v0);
+            _mm256_storeu_ps(ptr.add(i + 8), v1);
+            i += 16;
+        }
+        while i + 8 <= n {
+            let v0 = _mm256_mul_ps(_mm256_loadu_ps(ptr.add(i)), vf);
+            _mm256_storeu_ps(ptr.add(i), v0);
+            i += 8;
+        }
+        while i < n {
+            *ptr.add(i) *= factor;
+            i += 1;
+        }
+    }
+}
+
+#[inline]
+fn scale_slice(dst: &mut [f32], factor: f32) {
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    if dst.len() >= 8 && crate::simd_math::avx2_available() {
+        // SAFETY: `avx2_available()` verified AVX2+FMA support.
+        unsafe { scale_slice_avx2(dst, factor) };
+        return;
+    }
+    for v in dst.iter_mut() {
+        *v *= factor;
+    }
+}
+
 #[cfg(all(target_arch = "x86_64", not(miri)))]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_contig_avx2(a: &[f32], b: &[f32]) -> f32 {
@@ -672,6 +759,7 @@ impl SdpaPlan {
             self.vv.blas_ld(s.seq_k, d),
             self.ov.blas_ld(s.seq_q, d),
         ) {
+            let has_avx2 = crate::simd_math::avx2_available();
             let mut s_tile = [0.0f32; BR_MKL * BC_MKL];
             let mut m_prev = [f32::NEG_INFINITY; BR_MKL];
             let mut l_acc = [0.0f32; BR_MKL];
@@ -687,8 +775,6 @@ impl SdpaPlan {
                             s.seq_k
                         };
                         for r in 0..br {
-                            let ob = self.ov.row_base(b, h, i0 + r) as usize;
-                            od[ob..ob + d].fill(0.0);
                             m_prev[r] = f32::NEG_INFINITY;
                             l_acc[r] = 0.0;
                         }
@@ -717,11 +803,6 @@ impl SdpaPlan {
                                     1,
                                 );
                             }
-                            #[cfg(all(target_arch = "x86_64", not(miri)))]
-                            let has_avx2 = std::arch::is_x86_feature_detected!("avx2")
-                                && std::arch::is_x86_feature_detected!("fma");
-                            #[cfg(not(all(target_arch = "x86_64", not(miri))))]
-                            let has_avx2 = false;
 
                             for r in 0..br {
                                 let row_k = if s.is_causal {
@@ -735,36 +816,55 @@ impl SdpaPlan {
                                     s_row.fill(0.0);
                                     continue;
                                 }
-                                let mut m_tile = f32::NEG_INFINITY;
-                                for c in 0..valid_c {
-                                    let sc = s_row[c] * scale;
-                                    s_row[c] = sc;
-                                    if sc > m_tile || sc.is_nan() {
-                                        m_tile = sc;
+                                #[cfg(all(target_arch = "x86_64", not(miri)))]
+                                let m_tile = if has_avx2 && valid_c >= 8 {
+                                    // SAFETY: `has_avx2` verified AVX2+FMA; `valid_c <= s_row.len()`.
+                                    unsafe { sdpa_scale_and_max_avx2(s_row, valid_c, scale) }
+                                } else {
+                                    let mut mt = f32::NEG_INFINITY;
+                                    for c in 0..valid_c {
+                                        let sc = s_row[c] * scale;
+                                        s_row[c] = sc;
+                                        if sc > mt || sc.is_nan() {
+                                            mt = sc;
+                                        }
                                     }
-                                }
+                                    mt
+                                };
+                                #[cfg(not(all(target_arch = "x86_64", not(miri))))]
+                                let m_tile = {
+                                    let mut mt = f32::NEG_INFINITY;
+                                    for c in 0..valid_c {
+                                        let sc = s_row[c] * scale;
+                                        s_row[c] = sc;
+                                        if sc > mt || sc.is_nan() {
+                                            mt = sc;
+                                        }
+                                    }
+                                    mt
+                                };
                                 let mp = m_prev[r];
                                 let m_new = if mp.is_nan() || m_tile.is_nan() {
                                     f32::NAN
                                 } else {
                                     mp.max(m_tile)
                                 };
-                                let alpha = if mp == f32::NEG_INFINITY {
-                                    0.0
-                                } else {
-                                    (mp - m_new).exp()
-                                };
-                                if alpha != 1.0 {
-                                    let ob = self.ov.row_base(b, h, i0 + r) as usize;
-                                    for v in &mut od[ob..ob + d] {
-                                        *v *= alpha;
+                                if j0 > 0 {
+                                    let alpha = if mp == f32::NEG_INFINITY {
+                                        0.0
+                                    } else {
+                                        (mp - m_new).exp()
+                                    };
+                                    if alpha != 1.0 {
+                                        let ob = self.ov.row_base(b, h, i0 + r) as usize;
+                                        scale_slice(&mut od[ob..ob + d], alpha);
+                                        l_acc[r] *= alpha;
                                     }
-                                    l_acc[r] *= alpha;
                                 }
                                 m_prev[r] = m_new;
                                 #[cfg(all(target_arch = "x86_64", not(miri)))]
                                 if has_avx2 && m_new.is_finite() {
-                                    // SAFETY: runtime CPUID check verified AVX2+FMA.
+                                    // SAFETY: `has_avx2` verified AVX2+FMA.
                                     let row_sum =
                                         unsafe { sdpa_fwd_row_exp_sum_avx2(s_row, valid_c, m_new) };
                                     l_acc[r] += row_sum;
@@ -807,7 +907,7 @@ impl SdpaPlan {
                                     s_tile.as_ptr(),
                                     vd.as_ptr().add(vb0),
                                     od.as_mut_ptr().add(ob0),
-                                    1,
+                                    i32::from(j0 > 0),
                                     1,
                                 );
                             }
@@ -816,9 +916,7 @@ impl SdpaPlan {
                         for r in 0..br {
                             let inv_l = 1.0 / l_acc[r];
                             let ob = self.ov.row_base(b, h, i0 + r) as usize;
-                            for v in &mut od[ob..ob + d] {
-                                *v *= inv_l;
-                            }
+                            scale_slice(&mut od[ob..ob + d], inv_l);
                         }
                         i0 += br;
                     }
@@ -868,16 +966,16 @@ impl SdpaPlan {
                             } else {
                                 m_prev.max(m_tile)
                             };
-                            let alpha = if m_prev == f32::NEG_INFINITY {
-                                0.0
-                            } else {
-                                (m_prev - m_new).exp()
-                            };
-                            if alpha != 1.0 {
-                                for v in o_row.iter_mut() {
-                                    *v *= alpha;
+                            if j0 > 0 {
+                                let alpha = if m_prev == f32::NEG_INFINITY {
+                                    0.0
+                                } else {
+                                    (m_prev - m_new).exp()
+                                };
+                                if alpha != 1.0 {
+                                    scale_slice(o_row, alpha);
+                                    l_acc *= alpha;
                                 }
-                                l_acc *= alpha;
                             }
                             for c in 0..n {
                                 scores[c] -= m_new;
@@ -893,9 +991,7 @@ impl SdpaPlan {
                             j0 += n;
                         }
                         let inv_l = 1.0 / l_acc;
-                        for v in o_row.iter_mut() {
-                            *v *= inv_l;
-                        }
+                        scale_slice(o_row, inv_l);
                     } else {
                         for k in 0..d {
                             od[(ob + k as isize * self.ov.strides[3]) as usize] = 0.0;

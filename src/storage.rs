@@ -1,4 +1,7 @@
-use crate::{Error, Layout, Result, Shape, Tensor};
+use crate::{
+    Bf16Tensor, BoolTensor, Complex64Tensor, DType, Error, F16Tensor, IndexTensor, Layout, Result,
+    Shape, Tensor, TypedTensor, U32Tensor,
+};
 use std::{
     ops::{Deref, DerefMut},
     sync::{
@@ -10,8 +13,27 @@ use std::{
 mod sealed {
     pub trait Sealed {}
     impl Sealed for crate::Tensor {}
+    impl Sealed for crate::Bf16Tensor {}
+    impl Sealed for crate::F16Tensor {}
+    impl Sealed for crate::TypedTensor {}
+    impl Sealed for crate::IndexTensor {}
+    impl Sealed for crate::U32Tensor {}
+    impl Sealed for crate::BoolTensor {}
+    impl Sealed for crate::Complex64Tensor {}
     #[cfg(feature = "cuda")]
     impl Sealed for crate::cuda::DeviceTensor {}
+    #[cfg(feature = "cuda")]
+    impl Sealed for crate::cuda::DeviceBf16Tensor {}
+    #[cfg(feature = "cuda")]
+    impl Sealed for crate::cuda::DeviceF16Tensor {}
+    #[cfg(feature = "cuda")]
+    impl Sealed for crate::cuda::DeviceTypedTensor {}
+    #[cfg(feature = "cuda")]
+    impl Sealed for crate::cuda::DeviceU32Tensor {}
+    #[cfg(feature = "cuda")]
+    impl Sealed for crate::cuda::DeviceBoolTensor {}
+    #[cfg(feature = "cuda")]
+    impl Sealed for crate::cuda::DeviceComplex64Tensor {}
 }
 
 /// Audited exclusive storage supported by [`Tracked`]. This trait is sealed.
@@ -20,24 +42,238 @@ mod sealed {
 /// exclusive ownership. External interior-mutable storage cannot satisfy this contract.
 ///
 /// ```compile_fail
-/// use fast_audio::{Shape, Trackable};
+/// use fast_audio::{DType, Shape, Trackable};
 /// struct ExternalStorage;
 /// impl Trackable for ExternalStorage {
 ///     fn shape(&self) -> &Shape { unimplemented!() }
+///     fn dtype(&self) -> DType { DType::F32 }
 /// }
 /// ```
 pub trait Trackable: sealed::Sealed {
     fn shape(&self) -> &Shape;
+    fn dtype(&self) -> DType;
 }
 impl Trackable for Tensor {
     fn shape(&self) -> &Shape {
         Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::F32
+    }
+}
+impl Trackable for Bf16Tensor {
+    fn shape(&self) -> &Shape {
+        Bf16Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::Bf16
+    }
+}
+impl Trackable for F16Tensor {
+    fn shape(&self) -> &Shape {
+        F16Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::F16
+    }
+}
+impl Trackable for TypedTensor {
+    fn shape(&self) -> &Shape {
+        TypedTensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        TypedTensor::dtype(self)
+    }
+}
+impl Trackable for IndexTensor {
+    fn shape(&self) -> &Shape {
+        IndexTensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::I64
+    }
+}
+impl Trackable for U32Tensor {
+    fn shape(&self) -> &Shape {
+        U32Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::U32
+    }
+}
+impl Trackable for BoolTensor {
+    fn shape(&self) -> &Shape {
+        BoolTensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::Bool
+    }
+}
+impl Trackable for Complex64Tensor {
+    fn shape(&self) -> &Shape {
+        Complex64Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::Complex64
     }
 }
 #[cfg(feature = "cuda")]
 impl Trackable for crate::cuda::DeviceTensor {
     fn shape(&self) -> &Shape {
         crate::cuda::DeviceTensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::F32
+    }
+}
+#[cfg(feature = "cuda")]
+impl Trackable for crate::cuda::DeviceBf16Tensor {
+    fn shape(&self) -> &Shape {
+        crate::cuda::DeviceBf16Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::Bf16
+    }
+}
+#[cfg(feature = "cuda")]
+impl Trackable for crate::cuda::DeviceF16Tensor {
+    fn shape(&self) -> &Shape {
+        crate::cuda::DeviceF16Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::F16
+    }
+}
+#[cfg(feature = "cuda")]
+impl Trackable for crate::cuda::DeviceTypedTensor {
+    fn shape(&self) -> &Shape {
+        crate::cuda::DeviceTypedTensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        crate::cuda::DeviceTypedTensor::dtype(self)
+    }
+}
+#[cfg(feature = "cuda")]
+impl Trackable for crate::cuda::DeviceU32Tensor {
+    fn shape(&self) -> &Shape {
+        crate::cuda::DeviceU32Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::U32
+    }
+}
+#[cfg(feature = "cuda")]
+impl Trackable for crate::cuda::DeviceBoolTensor {
+    fn shape(&self) -> &Shape {
+        crate::cuda::DeviceBoolTensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::Bool
+    }
+}
+#[cfg(feature = "cuda")]
+impl Trackable for crate::cuda::DeviceComplex64Tensor {
+    fn shape(&self) -> &Shape {
+        crate::cuda::DeviceComplex64Tensor::shape(self)
+    }
+    fn dtype(&self) -> DType {
+        DType::Complex64
+    }
+}
+
+/// Declared physical layout of an immutable inference weight tensor.
+///
+/// Allows inference plans (`FrozenInferencePlan`, repacked CPU microkernels, channels-last
+/// cuDNN graphs) to bind weights directly without `RwLock` or `Tracked` generation checks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WeightLayout {
+    /// Standard contiguous C-order row-major storage.
+    #[default]
+    RowMajor,
+    /// Column-major (transposed) 2D weight storage.
+    ColMajor,
+    /// Channels-last (`NHWC` / `NLC`) layout for Tensor Core convolutions.
+    ChannelsLast,
+    /// Opaque vendor or microkernel repacked weight format (e.g., AVX2/oneDNN `pack_b`).
+    Packed(u32),
+}
+
+/// Immutable, shareable inference weight storage with zero `Tracked` version-check or lock overhead.
+#[derive(Debug)]
+pub struct FrozenWeight<T> {
+    storage: Arc<T>,
+    layout: WeightLayout,
+    dtype: DType,
+    shape: Shape,
+}
+
+impl<T> Clone for FrozenWeight<T> {
+    fn clone(&self) -> Self {
+        Self {
+            storage: Arc::clone(&self.storage),
+            layout: self.layout,
+            dtype: self.dtype,
+            shape: self.shape.clone(),
+        }
+    }
+}
+
+impl<T: Trackable> FrozenWeight<T> {
+    /// Wraps owned storage into an immutable, zero-lock inference weight handle.
+    pub fn new(value: T, layout: WeightLayout) -> Self {
+        let dtype = value.dtype();
+        let shape = value.shape().clone();
+        Self {
+            storage: Arc::new(value),
+            layout,
+            dtype,
+            shape,
+        }
+    }
+
+    /// Freezes a [`Tracked`] training parameter into an immutable inference weight without copying.
+    pub fn from_tracked(tracked: Tracked<T>, layout: WeightLayout) -> Self {
+        Self::new(tracked.into_inner(), layout)
+    }
+
+    /// Freezes a uniquely owned [`Shared`] training parameter without copying.
+    /// Fails with [`Error::StorageBorrowConflict`] if other shared aliases still exist.
+    pub fn from_shared(shared: Shared<T>, layout: WeightLayout) -> Result<Self> {
+        let tracked = shared
+            .try_unwrap()
+            .map_err(|_| Error::StorageBorrowConflict)?;
+        Ok(Self::from_tracked(tracked, layout))
+    }
+}
+
+impl<T> FrozenWeight<T> {
+    #[inline]
+    pub fn as_storage(&self) -> &T {
+        &self.storage
+    }
+    #[inline]
+    pub fn weight_layout(&self) -> WeightLayout {
+        self.layout
+    }
+    #[inline]
+    pub fn dtype(&self) -> DType {
+        self.dtype
+    }
+    #[inline]
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+    #[inline]
+    pub fn byte_len(&self) -> usize {
+        self.shape.len() * self.dtype.byte_size()
+    }
+}
+
+impl<T> Deref for FrozenWeight<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.storage
     }
 }
 
@@ -209,6 +445,9 @@ impl<T: Trackable> Shared<T> {
             inner: Arc::new(RwLock::new(value)),
         }
     }
+    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
     pub fn read(&self) -> Result<ReadGuard<'_, T>> {
         Ok(ReadGuard {
             inner: acquire(self.inner.try_read())?,
@@ -363,6 +602,21 @@ impl SavedRead<'_, Tensor> {
         self.storage.view(self.layout)
     }
 }
+impl SavedRead<'_, Bf16Tensor> {
+    pub fn view(&self) -> Result<crate::Bf16View<'_>> {
+        self.storage.view(self.layout)
+    }
+}
+impl SavedRead<'_, F16Tensor> {
+    pub fn view(&self) -> Result<crate::F16View<'_>> {
+        self.storage.view(self.layout)
+    }
+}
+impl SavedRead<'_, TypedTensor> {
+    pub fn view(&self) -> Result<crate::TypedView<'_>> {
+        self.storage.view(self.layout)
+    }
+}
 #[cfg(feature = "cuda")]
 /// Retained CUDA storage preserves its original host-thread/session restriction.
 ///
@@ -374,6 +628,24 @@ impl SavedRead<'_, Tensor> {
 /// ```
 impl SavedRead<'_, crate::cuda::DeviceTensor> {
     pub fn view(&self) -> Result<crate::cuda::DeviceView<'_>> {
+        self.storage.view(self.layout)
+    }
+}
+#[cfg(feature = "cuda")]
+impl SavedRead<'_, crate::cuda::DeviceBf16Tensor> {
+    pub fn view(&self) -> Result<crate::cuda::DeviceBf16View<'_>> {
+        self.storage.view(self.layout)
+    }
+}
+#[cfg(feature = "cuda")]
+impl SavedRead<'_, crate::cuda::DeviceF16Tensor> {
+    pub fn view(&self) -> Result<crate::cuda::DeviceF16View<'_>> {
+        self.storage.view(self.layout)
+    }
+}
+#[cfg(feature = "cuda")]
+impl SavedRead<'_, crate::cuda::DeviceTypedTensor> {
+    pub fn view(&self) -> Result<crate::cuda::DeviceTypedView<'_>> {
         self.storage.view(self.layout)
     }
 }

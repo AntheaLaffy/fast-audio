@@ -8,8 +8,8 @@ an active implementation milestone or a dependency of the foundation roadmap.
 The reference is [Descript Audio Codec at
 `c7cfc5d2647e26471dc394f95846a0830e7bec34`](https://github.com/descriptinc/descript-audio-codec/tree/c7cfc5d2647e26471dc394f95846a0830e7bec34).
 Five unchanged files, including MIT attribution, are checksummed and archived in the
-[source companion](../benchmarks/results/2026-10-17-dac-artifacts.json).
-The [inventory](../benchmarks/results/2026-10-17-dac-inventory.json) records every
+source companion (historical raw artifact removed 2026-12-22).
+The inventory (historical raw artifact removed 2026-12-22) records every
 default decoder parameter name/shape and the inspected source hashes.
 
 ## Verified architecture facts
@@ -52,7 +52,7 @@ Procedural latents and meta forwards cannot establish musical output quality.
 
 ## Recovery
 
-The archived [inventory runner](../benchmarks/results/2026-10-17-dac-inventory.py) accepts
+The archived inventory runner (historical raw artifact removed 2026-12-22) accepts
 `--source-root` and `--output`. Restore the five source archive members to an empty
 directory and write `manifest.json` using the inventory's `repository`, `revision`
 and `source_sha256` fields. The runner checks every source hash before meta execution.

@@ -29,18 +29,6 @@ export interface EvolutionStage {
   winsCpu: string;
 }
 
-export interface GtcrnCase {
-  id: string;
-  labelEn: string;
-  labelZh: string;
-  intelNativeMs: number;
-  intelEagerMs: number;
-  gpuNativeEagerCtxMs: number;
-  gpuEagerMs: number;
-  gpuNativeGraphCtxMs: number;
-  gpuPreparedGraphMs: number;
-}
-
 // Verified 2026-11-20 paired 5-block benchmark on Colab NVIDIA L4 (SM 8.9, CUDA 13.0)
 // Commit e6ad598 (NVRTC strict-FP32 whole-step fusion + CUDA Graph) vs PyTorch 2.14.1 compiled-cuda-graph
 export const NVIDIA_L4_CASES: BenchmarkCase[] = [
@@ -355,53 +343,5 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     cpuGeomeanVsTorch: '0.237x (4.22x faster)',
     winsGpu: '12 / 12 Sweep',
     winsCpu: '10 / 12 Inductor',
-  },
-];
-
-// Verified GTCRN complete speech-enhancement model regression (commit a7caf75, 16 kHz, medians in ms)
-export const GTCRN_CASES: GtcrnCase[] = [
-  {
-    id: 'b1-4096',
-    labelEn: 'Batch 1 · 4,096 samples (0.26s)',
-    labelZh: 'Batch 1 · 4,096 采样点 (0.26秒)',
-    intelNativeMs: 8.436,
-    intelEagerMs: 12.193,
-    gpuNativeEagerCtxMs: 1.138,
-    gpuEagerMs: 8.178,
-    gpuNativeGraphCtxMs: 1.120,
-    gpuPreparedGraphMs: 0.661,
-  },
-  {
-    id: 'b1-16000',
-    labelEn: 'Batch 1 · 16,000 samples (1.0s)',
-    labelZh: 'Batch 1 · 16,000 采样点 (1.0秒)',
-    intelNativeMs: 29.977,
-    intelEagerMs: 26.351,
-    gpuNativeEagerCtxMs: 1.748,
-    gpuEagerMs: 8.283,
-    gpuNativeGraphCtxMs: 1.718,
-    gpuPreparedGraphMs: 0.878,
-  },
-  {
-    id: 'b1-64000',
-    labelEn: 'Batch 1 · 64,000 samples (4.0s)',
-    labelZh: 'Batch 1 · 64,000 采样点 (4.0秒)',
-    intelNativeMs: 121.786,
-    intelEagerMs: 90.378,
-    gpuNativeEagerCtxMs: 3.892,
-    gpuEagerMs: 8.369,
-    gpuNativeGraphCtxMs: 3.857,
-    gpuPreparedGraphMs: 1.876,
-  },
-  {
-    id: 'b2-16000',
-    labelEn: 'Batch 2 · 16,000 samples (2x1.0s)',
-    labelZh: 'Batch 2 · 16,000 采样点 (2x1.0秒)',
-    intelNativeMs: 64.000,
-    intelEagerMs: 37.433,
-    gpuNativeEagerCtxMs: 2.270,
-    gpuEagerMs: 8.727,
-    gpuNativeGraphCtxMs: 2.228,
-    gpuPreparedGraphMs: 1.063,
   },
 ];

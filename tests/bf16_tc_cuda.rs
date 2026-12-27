@@ -292,10 +292,13 @@ fn bf16_sdpa_tensor_core_flash_attention2_all_modes() {
         let mut gdv_bf = cuda.zeros_bf16([b, hkv, tk, d]).unwrap();
 
         let mut plan = Bf16SdpaPlan::new(&cuda, spec).unwrap();
-        // Verify strictly O(T) workspace (no T_q * T_k quadratic matrix!)
-        if hq == hkv || !matches!(d, 64 | 128) {
-            assert_eq!(plan.workspace_bytes(), b * hq * tq * 8);
-        }
+        // Verify strictly O(T * D) workspace (LSE + D_row + optional FP32 dQ_accum; no T_q * T_k matrix!)
+        let expected_ws = if matches!(d, 64 | 96 | 128 | 256) {
+            b * hq * tq * (8 + d * 4)
+        } else {
+            b * hq * tq * 8
+        };
+        assert_eq!(plan.workspace_bytes(), expected_ws);
         plan.forward(&dq_bf, &dk_bf, &dv_bf, &mut do_bf).unwrap();
         plan.backward(
             &dq_bf,
@@ -871,5 +874,64 @@ fn bf16_audio_transformer_cuda_graph_matches_eager_with_dynamic_lr() {
         "Transformer failed to converge: start={} end={} all={losses:?}",
         losses[0],
         losses.last().unwrap()
+    );
+
+    // Exact componentized memory accounting must match non-zero parameter, optimizer, and activation counts.
+    let res = trainer.resources();
+    assert!(res.master_weights_bytes > 0);
+    assert_eq!(res.master_weights_bytes, res.mirror_weights_bytes * 2);
+    assert_eq!(res.gradient_bytes, res.master_weights_bytes);
+    assert!(res.optimizer_state_bytes >= res.master_weights_bytes * 2);
+    assert!(res.saved_activations_bytes > 0);
+    assert!(res.arena_scratch_bytes > 0);
+    assert!(res.plan_workspace_bytes > 0);
+    assert!(res.vendor_workspace_bytes >= 8 * 1024 * 1024);
+    assert_eq!(
+        res.total_device_bytes(),
+        res.weights_bytes()
+            + res.gradient_bytes
+            + res.optimizer_state_bytes
+            + res.saved_activations_bytes
+            + res.arena_scratch_bytes
+            + res.plan_workspace_bytes
+            + res.vendor_workspace_bytes
+    );
+
+    // Bounds/shape rejection checks for BF16 operator plans before FFI launch.
+    let mut bad_bf16 = cuda.zeros_bf16([1, 1]).unwrap();
+    let lin = Bf16LinearPlan::new(&cuda, 4, 8, 8).unwrap();
+    let mut ok_bf16 = cuda.zeros_bf16([4, 8]).unwrap();
+    let mut ok_f32 = cuda.zeros([8, 8]).unwrap();
+    assert!(
+        lin.backward_input(&bad_bf16, &bad_bf16, &mut ok_bf16, GradientMode::Overwrite)
+            .is_err()
+    );
+    assert!(
+        lin.backward_weight_f32(&bad_bf16, &bad_bf16, &mut ok_f32, GradientMode::Overwrite)
+            .is_err()
+    );
+    let norm = Bf16NormPlan::new(&cuda, 4, 8, 1e-5).unwrap();
+    let ok_b = cuda.zeros_bf16([4, 8]).unwrap();
+    let mut ok_res = cuda.zeros_bf16([4, 8]).unwrap();
+    assert!(
+        norm.rmsnorm_forward(&bad_bf16, None, &mut ok_bf16, None)
+            .is_err()
+    );
+    assert!(
+        norm.residual_rmsnorm_forward(&bad_bf16, &ok_b, None, &mut ok_res, &mut ok_bf16, None)
+            .is_err()
+    );
+    let sw = Bf16SwiGluPlan::new(&cuda, 4, 4).unwrap();
+    assert!(sw.forward(&bad_bf16, &mut ok_bf16).is_err());
+    let rope_spec =
+        RopeSpec::new(&Shape::new([1, 4, 2, 8]).unwrap(), 1, Some(8), 10_000.0, 0).unwrap();
+    let rope = Bf16RopePlan::new(&cuda, rope_spec).unwrap();
+    assert!(
+        rope.run_inplace_bthd_slice(&mut ok_bf16, 2, 2, 3, false)
+            .is_err()
+    );
+    assert!(
+        rope.run_inplace_bthd_slice(&mut bad_bf16, 0, 1, 2, false)
+            .is_err()
     );
 }

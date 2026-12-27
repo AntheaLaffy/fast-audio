@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "a0-rtx4090",
+      "suite": "A0 · BF16 baseline",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "BF16 Audio Transformer, SDPA and operator wall-time suite",
+      "glob": "benchmarks/receipts/v1/a0-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a1-rtx4090",
+      "suite": "A1 · Typed Cast & Tape",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "Typed FP32/BF16/FP16 casts and mixed-precision FFN tape step",
+      "glob": "benchmarks/receipts/v1/a1-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a2-rtx4090",
+      "suite": "A2 · cuBLASLt GEMM/GEMV",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "BF16 cublasLt Matmul/BMM, fused epilogues, M=1..4 GEMV and FFN tape step",
+      "glob": "benchmarks/receipts/v1/a2-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a3-rtx4090",
+      "suite": "A3 · cuDNN TC Conv",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "BF16 1D/2D and transposed convolutions (inference and training)",
+      "glob": "benchmarks/receipts/v1/a3-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a4-rtx4090",
+      "suite": "A4 · BF16 SDPA",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "BF16 FlashAttention-2 inference, training and TypedTape capture",
+      "glob": "benchmarks/receipts/v1/a4-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a5-rtx4090",
+      "suite": "A5 · BF16 training",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "BF16 MLP, SwiGLU, Transformer and Conv1d captured training steps",
+      "glob": "benchmarks/receipts/v1/a5-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a5-xeon-t1",
+      "suite": "A5 · BF16 CPU operators",
+      "deviceLabel": "Intel Xeon · AVX2 · 1 thread",
+      "scope": "BF16 RMSNorm and MLP AdamW",
+      "glob": "benchmarks/receipts/v1/a5-xeon-t1/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a5-xeon-t4",
+      "suite": "A5 · BF16 CPU operators",
+      "deviceLabel": "Intel Xeon · AVX2 · 4 threads",
+      "scope": "BF16 RMSNorm and MLP AdamW",
+      "glob": "benchmarks/receipts/v1/a5-xeon-t4/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a6-rtx4090",
+      "suite": "A6 · FP16 training and operators",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "FP16 training steps, GEMV and FlashAttention-2 operators",
+      "glob": "benchmarks/receipts/v1/a6-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "a6-t4",
+      "suite": "A6 · FP16 training and operators",
+      "deviceLabel": "NVIDIA T4",
+      "scope": "FP16 training steps and operators",
+      "glob": "benchmarks/receipts/v1/a6-t4/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b1-rtx4090",
+      "suite": "B1 · Complex64",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "Complex64 operator and spectral tape training measurements",
+      "glob": "benchmarks/receipts/v1/b1-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b1-t4",
+      "suite": "B1 · Complex64",
+      "deviceLabel": "NVIDIA T4",
+      "scope": "Complex64 operator and training measurements",
+      "glob": "benchmarks/receipts/v1/b1-t4/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b1-rtx3090",
+      "suite": "B1 · Complex64",
+      "deviceLabel": "NVIDIA GeForce RTX 3090",
+      "scope": "Complex64 operator and training measurements",
+      "glob": "benchmarks/receipts/v1/b1-rtx3090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b1-intel-xeon",
+      "suite": "B1 · Complex64",
+      "deviceLabel": "Intel CPU · Xeon",
+      "scope": "Complex64 operator measurements",
+      "glob": "benchmarks/receipts/v1/b1-intel-xeon/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b1-intel-i5",
+      "suite": "B1 · Complex64",
+      "deviceLabel": "Intel Core i5-13420H",
+      "scope": "Complex64 operator measurements",
+      "glob": "benchmarks/receipts/v1/b1-intel-i5/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b2-rtx4090",
+      "suite": "B2 · Indexing",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "Indexing operators, RVQ STE tape step and memcpy calibration",
+      "glob": "benchmarks/receipts/v1/b2-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b2-t4",
+      "suite": "B2 · Indexing",
+      "deviceLabel": "NVIDIA T4",
+      "scope": "Indexing operators, tape step and memcpy calibration",
+      "glob": "benchmarks/receipts/v1/b2-t4/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b2-intel-i5",
+      "suite": "B2 · Indexing",
+      "deviceLabel": "Intel Core i5-13420H",
+      "scope": "Indexing operators, tape step and memcpy calibration",
+      "glob": "benchmarks/receipts/v1/b2-intel-i5/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b2-epyc",
+      "suite": "B2 · Indexing",
+      "deviceLabel": "AMD EPYC 7B12",
+      "scope": "Indexing operators, tape step and memcpy calibration",
+      "glob": "benchmarks/receipts/v1/b2-epyc/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "foundation-xeon-t1",
+      "suite": "Foundation · FP32 CPU",
+      "deviceLabel": "Intel Xeon · oneMKL · 1 thread",
+      "scope": "Strict-FP32 audio foundation operators and training steps",
+      "glob": "benchmarks/receipts/v1/foundation-xeon-t1/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "foundation-epyc-t1",
+      "suite": "Foundation · FP32 CPU",
+      "deviceLabel": "AMD EPYC 7B12 · 1 thread",
+      "scope": "Strict-FP32 audio foundation operators and training steps",
+      "glob": "benchmarks/receipts/v1/foundation-epyc-t1/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "pointwise-v2-rtx4090",
+      "suite": "Pointwise v2 · FP32",
+      "deviceLabel": "NVIDIA GeForce RTX 4090",
+      "scope": "56-case FP32 pointwise operator and layout characterization",
+      "glob": "benchmarks/receipts/v1/pointwise-v2-rtx4090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "pointwise-v2-intel-i5",
+      "suite": "Pointwise v2 · FP32",
+      "deviceLabel": "Intel Core i5-13420H",
+      "scope": "56-case FP32 pointwise operator and layout characterization",
+      "glob": "benchmarks/receipts/v1/pointwise-v2-intel-i5/*.json",
+      "parser": "receipt-v1"
+    }
+  ]
+}

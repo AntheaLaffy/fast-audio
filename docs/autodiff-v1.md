@@ -226,7 +226,7 @@ failure validity before exposing the implementation.
 
 ## Verified initial implementation
 
-The [frozen assessment](../benchmarks/results/2026-10-20-autograd-assessment.json)
+The frozen assessment (historical raw artifact removed 2026-12-22)
 verifies producer `160070d3332fd90ce88b5e09928d5289a862331a` against the declared API
 and campaign. All three 155-file source archives match that committed producer;
 release test executables, command logs and losslessly compressed raw exports are

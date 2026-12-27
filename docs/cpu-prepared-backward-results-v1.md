@@ -10,10 +10,10 @@ The tightest is `dense-tiny`: estimate **1.0556**, lower bound **0.9969**, above
 `1/1.05 = 0.952381`. Its bound includes parity, so a tiny-dense speedup is not established.
 
 Keep the prepared implementation as the default CPU backward path. The
-[full evidence audit](../benchmarks/results/2026-10-20-cpu-prepared-assessment.json)
+full evidence audit (historical raw artifact removed 2026-12-22)
 binds exact artifacts, functional/header/bit/resource gates, all twelve contexts
 and terminal processes. The
-[independent decision](../benchmarks/results/2026-10-20-cpu-prepared-confirmation-assessment.json)
+independent decision (historical raw artifact removed 2026-12-22)
 recomputes the complete acceptance rule without a timing screen or measured revision.
 
 | Role | Producer | Exact executable SHA-256 |
@@ -67,15 +67,15 @@ acceptance uses paired context means and their bounds, not median ratios.
 | spectrum-medium | 10294.582 | 7126.375 | 1.4071 | 1.3437 | pass |
 | spectrum-large | 58731.334 | 44026.648 | 1.3845 | 1.3372 | pass |
 
-![Every case's paired estimate and simultaneous lower bound](../benchmarks/results/2026-10-20-cpu-prepared-all-cases.svg)
+!Every case's paired estimate and simultaneous lower bound (historical raw artifact removed 2026-12-22)
 
-The [CSV](../benchmarks/results/2026-10-20-cpu-prepared-all-cases.csv) and
-[summary](../benchmarks/results/2026-10-20-cpu-prepared-summary.json) retain every case.
+The CSV (historical raw artifact removed 2026-12-22) and
+summary (historical raw artifact removed 2026-12-22) retain every case.
 Segments connect lower bounds to estimates, not symmetric intervals. The guards
 constrain mean effects over this balanced design, not every individual context,
 startup order, request or tail observation.
 
-[Context/order diagnostics](../benchmarks/results/2026-10-20-cpu-prepared-context-diagnostics.json)
+Context/order diagnostics (historical raw artifact removed 2026-12-22)
 retain absolute medians and all effects. `dense-tiny` has descriptive odd/even-context
 geometric means 1.1010 and 1.0121; order-independent gains are not established.
 As an explicitly post-hoc sensitivity, grouping adjacent context pairs keeps the
@@ -101,9 +101,9 @@ probes account for their real logical growth:
 | BinaryBackward | 504 | 512 | 8 |
 | ReduceBackward | 432 | 440 | 8 |
 
-The [baseline](../benchmarks/results/2026-10-20-cpu-prepared-abi-baseline.json) checks
+The baseline (historical raw artifact removed 2026-12-22) checks
 all 71 compiled sources against the original control before implementation. The
-[candidate probe](../benchmarks/results/2026-10-20-cpu-prepared-abi-candidate.json)
+candidate probe (historical raw artifact removed 2026-12-22)
 checks the frozen 167-file producer and one-pointer budget. Exact probe executables,
 compiler comments and lossless recovery hashes are preserved. Fixed headers are not
 allocator usable-size, code-page or process-peak measurements.
@@ -123,7 +123,7 @@ bitwise between alternatives and reset/repeat exactly. All **330 recorded proces
 are terminal. These checks do not qualify all layouts' latency, global concurrency,
 vendor allocations or process/device memory peaks.
 
-[Read-only code-generation evidence](../benchmarks/results/2026-10-20-cpu-prepared-codegen-observation.json)
+Read-only code-generation evidence (historical raw artifact removed 2026-12-22)
 records 73 selected-kernel symbols. Unary/binary public `run` methods are not emitted
 as standalone symbols; no standalone frame size is inferred for them. Source separates
 Copy from contraction frames, but code size/symbol count does not give an isolated
@@ -137,7 +137,7 @@ sample remain. An early phase-guard test insertion causes a NameError; its log a
 explicitly post-failure source copy are preserved. It is corrected before admission
 and acceptance timing, with no production-code revision.
 
-The [admission](../benchmarks/results/2026-10-20-cpu-prepared-admission.json) freezes
+The admission (historical raw artifact removed 2026-12-22) freezes
 source, binary, collector, assessor and prerequisites before timing. Immutable
 collector copies, raw transports, content-addressed payloads, source/build archives,
 compressed executables and actual command exits remain available. No isolated rebuild
@@ -147,7 +147,7 @@ is claimed. Recompute the full decision with a fresh output:
 .venv/bin/python benchmarks/results/2026-10-20-cpu-prepared-assess.py --contexts benchmarks/results/2026-10-20-cpu-prepared-candidate-confirmation{1..12} --output target/cpu-prepared-reassessment.json
 ```
 
-The [default-source continuity check](../benchmarks/results/2026-10-20-cpu-prepared-qualified-default-source-assessment.json)
+The default-source continuity check (historical raw artifact removed 2026-12-22)
 verifies all 71 compiled library/native/build/worker files and the embedded training
 protocol against the qualified producer after documentation/navigation maintenance.
 

@@ -72,6 +72,9 @@ impl Tensor {
     pub fn shape(&self) -> &Shape {
         &self.shape
     }
+    pub fn dtype(&self) -> crate::DType {
+        crate::DType::F32
+    }
     pub fn data(&self) -> &[f32] {
         &self.data
     }
