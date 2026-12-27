@@ -75,6 +75,7 @@
 .operator-list small span { margin-left: 1rem; }
 .status { padding: .18rem .45rem; border-radius: 4px; font-size: .76rem; background: #203a36; color: #afe1cd; }
 .status-inference { background: #27324b; color: #c0d2f3; }
+.status-primitive { background: #2d3350; color: #c9cffa; }
 .status-planned { background: #3d332a; color: #efd0a5; }
 .bench-snapshot, .bench-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
 .bench-snapshot h2 { margin: .2rem 0; }
