@@ -1,73 +1,930 @@
-import { useState } from 'react';
-import receiptsData from '../data/benchmarkReceipts.json';
+import { useMemo, useState } from 'react';
+import {
+  Activity,
+  Archive,
+  ArrowLeft,
+  AudioWaveform,
+  ChevronDown,
+  Cpu,
+  Database,
+  Download,
+  Gauge,
+  Grid2x2,
+  Layers,
+  Search,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import rawBundle from '../data/benchmarkReceipts.json';
+import {
+  CAPABILITIES,
+  CAPABILITY_MAP,
+  classifyCase,
+  describeCase,
+  formatBytes,
+  formatUs,
+  geomean,
+  getHardwareGroup,
+  getStrongestComparison,
+  type BenchmarkBundle,
+  type CapabilityId,
+  type ComparisonEntry,
+  type ReceiptCase,
+  type ReceiptRecord,
+} from '../data/benchmarkCatalog';
 import { words, type Lang } from '../data/i18n';
+import { BandwidthBar, formatSpeedup, SpeedupBar, SpeedupStrip, speedupTone } from './BenchmarkCharts';
+import { PointwiseHeatmap } from './PointwiseHeatmap';
 
-type Receipt = (typeof receiptsData.receipts)[number];
+const bundle = rawBundle as unknown as BenchmarkBundle;
+const receipts = bundle.receipts;
+const archived = bundle.archived ?? [];
+const historyMap = bundle.history ?? {};
 
-const receipts = receiptsData.receipts as Receipt[];
-const suites = [...new Set(receipts.map(receipt => receipt.suite))];
+type ExplorerMode = 'capability' | 'hardware' | 'receipts';
+type SortMode = 'default' | 'speedup-desc' | 'speedup-asc' | 'latency-asc';
+
+interface FlatCase {
+  key: string;
+  receipt: ReceiptRecord;
+  row: ReceiptCase;
+  capability: CapabilityId;
+  hwKey: string;
+  hwLabel: string;
+  hwKind: 'gpu' | 'cpu';
+  strongest: ComparisonEntry;
+  precisionTag: string;
+  prevSpeedup?: number;
+  prevDate?: string;
+}
+
+const CAP_ICON: Record<CapabilityId, typeof Zap> = {
+  training: Sparkles,
+  'audio-dsp': AudioWaveform,
+  attention: Layers,
+  matmul: Zap,
+  indexing: Database,
+  'precision-layout': Grid2x2,
+};
+
+function precisionBadge(caseName: string, strongest: ComparisonEntry): string {
+  const n = caseName.toLowerCase();
+  if (n.includes('complex')) return 'Complex64';
+  if (n.includes('bf16') || strongest.precision.includes('bf16')) return 'BF16';
+  if (n.includes('f16') || n.includes('fp16') || strongest.precision.includes('fp16')) return 'FP16';
+  return 'FP32';
+}
+
+function receiptToCsv(receipt: ReceiptRecord): string {
+  const header =
+    'case,kind,fast_audio_us,comparator_mode,comparator_us,comparator_over_fast_audio,p95_us,p99_us,throughput_gbps,throughput_tflops,workspace_bytes,tracked_bytes,measured_at,commit,protocol_id,device,source,source_sha256,source_retained';
+  const rows = receipt.cases.flatMap(row =>
+    row.comparisons.map(comp => {
+      const diag = row.diagnostics ?? {};
+      return [
+        row.name,
+        row.kind,
+        row.fastAudioUs,
+        comp.mode,
+        comp.otherUs,
+        comp.speedup.toFixed(4),
+        diag.p95Us ?? '',
+        diag.p99Us ?? '',
+        diag.gbps ?? '',
+        diag.tflops ?? '',
+        diag.workspaceBytes ?? '',
+        diag.trackedBytes ?? '',
+        receipt.measuredAt,
+        receipt.commit,
+        receipt.protocolId,
+        receipt.device,
+        receipt.source,
+        receipt.sourceSha256,
+        receipt.sourceRetained,
+      ]
+        .map(v => `"${String(v).replaceAll('"', '""')}"`)
+        .join(',');
+    }),
+  );
+  return [header, ...rows].join('\n') + '\n';
+}
+
+function computeStats(items: { speedup: number }[]) {
+  if (items.length === 0) return { min: 1, geo: 1, max: 1, fails: 0 };
+  const vals = items.map(i => i.speedup);
+  return {
+    min: Math.min(...vals),
+    geo: geomean(vals),
+    max: Math.max(...vals),
+    fails: vals.filter(v => v < 0.95).length,
+  };
+}
 
 export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
-  const [suite, setSuite] = useState(suites[0]);
-  const available = receipts.filter(receipt => receipt.suite === suite);
-  const [selectedId, setSelectedId] = useState(available[0].id);
-  const receipt = available.find(row => row.id === selectedId) ?? available[0];
-  const csv = [
-    'case,kind,fast_audio_us,comparator_mode,comparator_us,comparator_over_fast_audio,measured_at,commit,protocol_id,device,source,source_sha256,source_retained',
-    ...receipt.cases.flatMap(row => row.comparisons.map(comparison => [
-      row.name, row.kind, row.fastAudioUs, comparison.mode, comparison.otherUs,
-      comparison.speedup.toFixed(4), receipt.measuredAt, receipt.commit, receipt.protocolId,
-      receipt.device, receipt.source, receipt.sourceSha256, receipt.sourceRetained,
-    ].map(value => `"${String(value).replaceAll('"', '""')}"`).join(','))),
-  ].join('\n') + '\n';
+  const [mode, setMode] = useState<ExplorerMode>('capability');
+  const [activeCap, setActiveCap] = useState<CapabilityId | null>(null);
+  const [activeHw, setActiveHw] = useState<string | null>(null);
+  const [activeReceiptId, setActiveReceiptId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [hwFilter, setHwFilter] = useState<string>('all');
+  const [precFilter, setPrecFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortMode>('default');
+  const [showDiag, setShowDiag] = useState(false);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [expandedArchiveId, setExpandedArchiveId] = useState<string | null>(null);
 
-  function chooseSuite(next: string) {
-    setSuite(next);
-    setSelectedId(receipts.find(row => row.suite === next)!.id);
+  const flatCases = useMemo<FlatCase[]>(() => {
+    const out: FlatCase[] = [];
+    for (const receipt of receipts) {
+      const hw = getHardwareGroup(receipt.device);
+      const priorRun = historyMap[receipt.id]?.[0];
+      for (const row of receipt.cases) {
+        const strongest = getStrongestComparison(row.comparisons);
+        const prev = priorRun?.cases[row.name];
+        out.push({
+          key: `${receipt.id}::${row.name}`,
+          receipt,
+          row,
+          capability: classifyCase(receipt.id, row.name, row.kind),
+          hwKey: hw.key,
+          hwLabel: hw.label,
+          hwKind: hw.kind,
+          strongest,
+          precisionTag: precisionBadge(row.name, strongest),
+          prevSpeedup: prev?.speedup,
+          prevDate: priorRun?.measuredAt,
+        });
+      }
+    }
+    return out;
+  }, []);
+
+  const deviceCeilings = useMemo(() => {
+    const map = new Map<string, { label: string; kind: 'gpu' | 'cpu'; gbps: number }>();
+    for (const r of receipts) {
+      if (r.ceilingGbps && r.ceilingGbps > 0) {
+        const hw = getHardwareGroup(r.device);
+        const prev = map.get(hw.key);
+        if (!prev || r.ceilingGbps > prev.gbps) {
+          map.set(hw.key, { label: hw.label, kind: hw.kind, gbps: r.ceilingGbps });
+        }
+      }
+    }
+    return [...map.entries()].sort((a, b) => b[1].gbps - a[1].gbps);
+  }, []);
+
+  const deviceCeilingByKey = useMemo(
+    () => new Map(deviceCeilings.map(([key, info]) => [key, info.gbps])),
+    [deviceCeilings],
+  );
+
+  const globalStats = useMemo(() => computeStats(flatCases.map(c => c.strongest)), [flatCases]);
+  const allHardware = useMemo(() => {
+    const grouped = new Map<string, { key: string; label: string; kind: 'gpu' | 'cpu'; vendor: string; items: FlatCase[]; ceiling?: number; receipts: Set<string> }>();
+    for (const item of flatCases) {
+      const hw = getHardwareGroup(item.receipt.device);
+      let entry = grouped.get(hw.key);
+      if (!entry) {
+        entry = { ...hw, items: [], receipts: new Set() };
+        grouped.set(hw.key, entry);
+      }
+      entry.items.push(item);
+      entry.receipts.add(item.receipt.id);
+      if (item.receipt.ceilingGbps && (!entry.ceiling || item.receipt.ceilingGbps > entry.ceiling)) {
+        entry.ceiling = item.receipt.ceilingGbps;
+      }
+    }
+    return [...grouped.values()].sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'gpu' ? -1 : 1;
+      return b.items.length - a.items.length;
+    });
+  }, [flatCases]);
+
+  const pointwiseReceipts = useMemo(
+    () => receipts.filter(r => r.id.startsWith('pointwise-v2-')),
+    [],
+  );
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const isDrilledIn = Boolean(activeCap || activeHw || activeReceiptId || normalizedQuery);
+
+  const drillItems = useMemo(() => {
+    let base = flatCases;
+    if (activeReceiptId) base = base.filter(c => c.receipt.id === activeReceiptId);
+    else if (activeCap) base = base.filter(c => c.capability === activeCap);
+    else if (activeHw) base = base.filter(c => c.hwKey === activeHw);
+
+    if (normalizedQuery) {
+      base = base.filter(c => {
+        const desc = describeCase(c.row.name, c.row.kind, lang);
+        const cap = CAPABILITY_MAP[c.capability];
+        return (
+          c.row.name.toLowerCase().includes(normalizedQuery) ||
+          desc.title.toLowerCase().includes(normalizedQuery) ||
+          desc.note.toLowerCase().includes(normalizedQuery) ||
+          c.hwLabel.toLowerCase().includes(normalizedQuery) ||
+          c.receipt.device.toLowerCase().includes(normalizedQuery) ||
+          c.receipt.suite.toLowerCase().includes(normalizedQuery) ||
+          cap.title[lang].toLowerCase().includes(normalizedQuery) ||
+          c.precisionTag.toLowerCase().includes(normalizedQuery)
+        );
+      });
+    }
+    return base;
+  }, [flatCases, activeReceiptId, activeCap, activeHw, normalizedQuery, lang]);
+
+  // Inside precision-layout without search, hide raw 56×2 pointwise rows from the bar list because PointwiseHeatmap visualizes them cleanly.
+  const showHeatmap =
+    (activeCap === 'precision-layout' || (activeReceiptId?.startsWith('pointwise-v2-') ?? false)) &&
+    !normalizedQuery;
+  const visibleRowsBase = useMemo(
+    () => (showHeatmap ? drillItems.filter(c => !c.receipt.id.startsWith('pointwise-v2-')) : drillItems),
+    [drillItems, showHeatmap],
+  );
+
+  const availHwFilters = useMemo(
+    () => [...new Map(visibleRowsBase.map(c => [c.hwKey, c.hwLabel])).entries()],
+    [visibleRowsBase],
+  );
+  const availPrecFilters = useMemo(
+    () => [...new Set(visibleRowsBase.map(c => c.precisionTag))],
+    [visibleRowsBase],
+  );
+
+  const filteredRows = useMemo(() => {
+    const out = visibleRowsBase.filter(c => {
+      if (hwFilter !== 'all' && c.hwKey !== hwFilter) return false;
+      if (precFilter !== 'all' && c.precisionTag !== precFilter) return false;
+      return true;
+    });
+    if (sortBy === 'speedup-desc') return [...out].sort((a, b) => b.strongest.speedup - a.strongest.speedup);
+    if (sortBy === 'speedup-asc') return [...out].sort((a, b) => a.strongest.speedup - b.strongest.speedup);
+    if (sortBy === 'latency-asc') return [...out].sort((a, b) => a.row.fastAudioUs - b.row.fastAudioUs);
+    return out;
+  }, [visibleRowsBase, hwFilter, precFilter, sortBy]);
+
+  const activeReceipt = activeReceiptId ? receipts.find(r => r.id === activeReceiptId) ?? null : null;
+  const activeCapMeta = activeCap ? CAPABILITY_MAP[activeCap] : null;
+  const activeHwMeta = activeHw ? allHardware.find(h => h.key === activeHw) ?? null : null;
+
+  function resetDrill(nextMode?: ExplorerMode) {
+    if (nextMode) setMode(nextMode);
+    setActiveCap(null);
+    setActiveHw(null);
+    setActiveReceiptId(null);
+    setHwFilter('all');
+    setPrecFilter('all');
+    setSortBy('default');
+    setExpandedKey(null);
+    setQuery('');
   }
 
-  return <div className="reading benchmark">
-    <p>{words(
-      'Each record is the latest matching receipt for one measurement suite and hardware stratum. Dates, protocol fields and PyTorch modes come from that receipt.',
-      '每条记录对应一个测量套件和硬件平台下最新匹配的收据。日期、测量协议和 PyTorch 模式均取自该收据。',
-      '各記録は測定スイートとハードウェア層ごとに一致した最新のレシートです。日付、測定条件、PyTorch モードはレシートから取得しています。',
-    )[lang]}</p>
-    <div className="choices" aria-label={words('Measurement suite', '测量套件', '測定スイート')[lang]}>
-      {suites.map(name => <button key={name} aria-pressed={name === suite} onClick={() => chooseSuite(name)}>{name}</button>)}
-    </div>
-    {available.length > 1 && <div className="choices" aria-label={words('Hardware record', '硬件记录', 'ハードウェア記録')[lang]}>
-      {available.map(row => <button key={row.id} aria-pressed={row.id === receipt.id} onClick={() => setSelectedId(row.id)}>{row.device}</button>)}
-    </div>}
-    <section className="bench-snapshot">
-      <div>
-        <span className="eyebrow">{receipt.suite} · {words('measured', '测量日期', '測定日')[lang]} {receipt.measuredAt}</span>
-        <h2>{receipt.device}</h2>
-        <p>{receipt.scope}</p>
-        <p className="chart-note">{receipt.comparisonLabel}{receipt.torchVersion && ` ${receipt.torchVersion}`}
-          {receipt.cudaVersion && ` · CUDA ${receipt.cudaVersion}`}
-          {receipt.blocks !== null && receipt.blocks !== undefined && ` · ${receipt.blocks} ${words('blocks', '组', 'ブロック')[lang]}`}
-          {receipt.warmup !== null && receipt.warmup !== undefined && ` · ${words('warmup', '预热', 'ウォームアップ')[lang]} ${receipt.warmup}`}
-          {receipt.iters !== null && receipt.iters !== undefined && ` · ${words('iterations', '迭代', '反復')[lang]} ${receipt.iters}`}
-        </p>
+  const drillStats = useMemo(() => computeStats(drillItems.map(c => c.strongest)), [drillItems]);
+  const scaleMax = useMemo(
+    () => Math.min(45, Math.max(6, Math.ceil(Math.max(1, ...filteredRows.map(r => r.strongest.speedup))))),
+    [filteredRows],
+  );
+
+  return (
+    <div className="bench-explorer">
+      {/* Compact Hero Summary */}
+      <section className="bench-hero">
+        <div className="bench-hero-copy">
+          <span className="eyebrow">
+            <span />
+            {words('Verified measurement suite', '已验证实测数据总览', '検証済みベンチマーク一覧')[lang]}
+          </span>
+          <h2>
+            {words(
+              'Every operator, grouped by what it actually does in audio AI',
+              '按“音频 AI 里的真实作用”重新分组，一眼看懂快在哪里',
+              '音声 AI での役割ごとに整理した、ひと目でわかる実測データ',
+            )[lang]}
+          </h2>
+          <p>
+            {words(
+              'Every case is scored against the strongest compatible PyTorch mode (eager, compile, CUDA Graph, flash, or cuDNN). No averages hide a slow case.',
+              '每一项都直接对比最强兼容的 PyTorch 模式（eager / compile / CUDA Graph / flash / cuDNN），绝不用平均数掩盖单项短板。',
+              '全ケースを最強の PyTorch モードと比較し、平均値で遅いケースを隠しません。',
+            )[lang]}
+          </p>
+        </div>
+        <dl className="bench-kpis">
+          <div>
+            <dt>{words('Capabilities', '能力分组', '機能グループ')[lang]}</dt>
+            <dd>{CAPABILITIES.length}</dd>
+          </div>
+          <div>
+            <dt>{words('Devices', '实测硬件', '検証機器')[lang]}</dt>
+            <dd>{allHardware.length}</dd>
+          </div>
+          <div>
+            <dt>{words('Workloads', '已发布用例', '公開ケース')[lang]}</dt>
+            <dd>{flatCases.length}</dd>
+          </div>
+          <div className={globalStats.fails === 0 ? 'kpi-pass' : 'kpi-warn'}>
+            <dt>{words('Below 0.95×', '低于 0.95×', '0.95× 未満')[lang]}</dt>
+            <dd>{globalStats.fails}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* Primary View Switcher & Search */}
+      <div className="bench-toolbar">
+        <div className="choices" role="group" aria-label={words('Browse mode', '浏览视角', '表示モード')[lang]}>
+          <button
+            type="button"
+            aria-pressed={mode === 'capability' && !activeReceiptId}
+            onClick={() => resetDrill('capability')}
+          >
+            {words('By capability', '按功能分组', '機能別')[lang]}
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'hardware' && !activeReceiptId}
+            onClick={() => resetDrill('hardware')}
+          >
+            {words('By hardware', '按硬件浏览', '機器別')[lang]}
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'receipts' || Boolean(activeReceiptId)}
+            onClick={() => resetDrill('receipts')}
+          >
+            {words('All receipts', '原始收据', '全レシート')[lang]} ({receipts.length})
+          </button>
+        </div>
+
+        <label className="filter-input bench-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            id="bench-search-input"
+            name="bench-search"
+            type="search"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder={words(
+              'Search SDPA, RVQ, GEMV, RTX 4090, case ID…',
+              '搜索 SDPA、RVQ、流式解码、4090 或算子名…',
+              'SDPA・RVQ・GEMV・機器名・ケース ID を検索…',
+            )[lang]}
+          />
+        </label>
       </div>
-      <div className="bench-stat"><strong>{receipt.cases.length}</strong><span>{words('reported cases, including calibration rows', '个已报告用例，包含校准项', '校正項目を含む報告ケース数')[lang]}</span></div>
-    </section>
-    <p className="chart-note">
-      {words('Date basis', '日期依据', '日付の根拠')[lang]} · {receipt.dateBasis} · {receipt.commit} · {receipt.protocolId} · {receipt.source}
-      {receipt.sourceRetained === false && ` · ${words('raw source retired', '原始测量文件已清理', '元の測定ファイルは整理済み')[lang]}`}
-    </p>
-    <div className="table-scroll"><table className="bench-table receipt-table"><thead><tr>
-      <th>{words('Case', '用例', 'ケース')[lang]}</th>
-      <th>{words('Type', '类型', '種類')[lang]}</th>
-      <th>fast-audio (µs)</th>
-      <th>{words('Comparator · latency and speedup', '对比项 · 耗时与速度比', '比較対象 · 時間と速度比')[lang]}</th>
-    </tr></thead><tbody>{receipt.cases.map(row => <tr key={row.name}>
-      <th>{row.name}</th><td>{row.kind}</td><td>{row.fastAudioUs.toFixed(2)}</td>
-      <td><div className="receipt-comparisons">{row.comparisons.map((comparison, index) => <span key={comparison.mode + index}>
-        <small>{comparison.mode}</small><b className={comparison.speedup < 0.95 ? 'under' : undefined}>{comparison.otherUs.toFixed(2)} µs · {comparison.speedup.toFixed(2)}×</b>
-      </span>)}</div></td>
-    </tr>)}</tbody></table></div>
-    <p className="chart-note">{words('Speedup is PyTorch latency divided by fast-audio latency. Values below the 0.95× per-case floor are marked in red. No cases are hidden by averages.', '速度比为 PyTorch 耗时除以 fast-audio 耗时。低于 0.95× 单项门槛的数值标为红色，不用平均值隐藏任何用例。', '速度比は PyTorch の時間を fast-audio の時間で割った値です。ケース別基準の 0.95 倍を下回る値は赤字で表示し、平均値でケースを隠しません。')[lang]}</p>
-    <a className="text-link" download={'benchmark-' + receipt.id + '.csv'} href={'data:text/csv;charset=utf-8,' + encodeURIComponent(csv)}>{words('Download this receipt', '下载这份测量记录', 'この測定記録をダウンロード')[lang]}</a>
-  </div>;
+
+      {/* VIEW 1: Capability Overview Cards */}
+      {!isDrilledIn && mode === 'capability' && (
+        <div className="cap-grid">
+          {CAPABILITIES.map(cap => {
+            const Icon = CAP_ICON[cap.id];
+            const items = flatCases.filter(c => c.capability === cap.id);
+            const stats = computeStats(items.map(c => c.strongest));
+            const devices = [...new Set(items.map(c => c.hwLabel))];
+            return (
+              <button
+                key={cap.id}
+                type="button"
+                className="cap-card"
+                onClick={() => {
+                  setActiveCap(cap.id);
+                  setHwFilter('all');
+                  setPrecFilter('all');
+                  setSortBy('default');
+                }}
+              >
+                <div className="cap-card-top">
+                  <span className="cap-icon"><Icon size={18} strokeWidth={1.65} /></span>
+                  <span className="cap-index">{cap.index}</span>
+                  <span className="cap-count">{items.length} {words('cases', '项', '件')[lang]}</span>
+                </div>
+                <h3>{cap.title[lang]}</h3>
+                <p>{cap.tagline[lang]}</p>
+                <div className="cap-tags">
+                  {cap.tags[lang].map(tag => <span key={tag}>{tag}</span>)}
+                </div>
+                <SpeedupStrip min={stats.min} geo={stats.geo} max={stats.max} />
+                <div className="cap-metrics">
+                  <span>
+                    <small>{words('Min', '最低', '最小')[lang]}</small>
+                    <b className={stats.min < 0.95 ? 'under' : undefined}>{formatSpeedup(stats.min)}</b>
+                  </span>
+                  <span>
+                    <small>{words('Geomean', '几何均值', '幾何平均')[lang]}</small>
+                    <b className={`tone-${speedupTone(stats.geo)}`}>{formatSpeedup(stats.geo)}</b>
+                  </span>
+                  <span>
+                    <small>{words('Peak', '最高', '最大')[lang]}</small>
+                    <b>{formatSpeedup(stats.max)}</b>
+                  </span>
+                </div>
+                <div className="cap-devices">
+                  {devices.map(d => <span key={d}>{d}</span>)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* VIEW 2: Hardware Overview Cards */}
+      {!isDrilledIn && mode === 'hardware' && (
+        <div className="hw-grid">
+          {allHardware.map(hw => {
+            const stats = computeStats(hw.items.map(c => c.strongest));
+            const caps = [...new Set(hw.items.map(c => c.capability))];
+            return (
+              <button
+                key={hw.key}
+                type="button"
+                className="hw-card"
+                onClick={() => {
+                  setActiveHw(hw.key);
+                  setHwFilter('all');
+                  setPrecFilter('all');
+                  setSortBy('default');
+                }}
+              >
+                <div className="hw-card-top">
+                  <span className={`hw-kind ${hw.kind}`}>{hw.kind.toUpperCase()}</span>
+                  {hw.ceiling && (
+                    <span className="hw-ceiling">
+                      <Gauge size={13} /> {hw.ceiling >= 100 ? hw.ceiling.toFixed(0) : hw.ceiling.toFixed(1)} GB/s {words('ceiling', '带宽上限', '帯域上限')[lang]}
+                    </span>
+                  )}
+                </div>
+                <h3>{hw.label}</h3>
+                <p className="chart-note">
+                  {hw.items.length} {words('cases across', '项用例，覆盖', 'ケース・')[lang]} {hw.receipts.size} {words('receipts', '份收据', 'レシート')[lang]}
+                </p>
+                <SpeedupStrip min={stats.min} geo={stats.geo} max={stats.max} />
+                <div className="cap-metrics">
+                  <span><small>{words('Min', '最低', '最小')[lang]}</small><b>{formatSpeedup(stats.min)}</b></span>
+                  <span><small>{words('Geomean', '几何均值', '幾何平均')[lang]}</small><b className={`tone-${speedupTone(stats.geo)}`}>{formatSpeedup(stats.geo)}</b></span>
+                  <span><small>{words('Peak', '最高', '最大')[lang]}</small><b>{formatSpeedup(stats.max)}</b></span>
+                </div>
+                <div className="cap-tags">
+                  {caps.map(cid => <span key={cid}>{CAPABILITY_MAP[cid].title[lang]}</span>)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* VIEW 3: All Receipts Directory + Physical Calibration Ceiling */}
+      {!isDrilledIn && mode === 'receipts' && (
+        <div className="receipts-directory">
+          {deviceCeilings.length > 0 && (
+            <section className="ceiling-bar">
+              <div className="ceiling-head">
+                <Activity size={16} />
+                <div>
+                  <h3>{words('Measured memory-bandwidth ceilings', '硬件物理带宽标尺（memcpy 校准）', '実測メモリ帯域の上限（memcpy 校正）')[lang]}</h3>
+                  <p className="chart-note">
+                    {words(
+                      'Not scored as wins or losses—these anchor how close memory-bound operators get to hardware limits.',
+                      '校准项不计入胜负成绩单，专门用来衡量访存型算子离物理带宽极限有多近。',
+                      '勝敗には含めず、メモリ律速の演算が物理上限にどれだけ迫るかを測る基準です。',
+                    )[lang]}
+                  </p>
+                </div>
+              </div>
+              <div className="ceiling-list">
+                {deviceCeilings.map(([key, info]) => (
+                  <div key={key} className="ceiling-item">
+                    <span>{info.label}</span>
+                    <b>{info.gbps >= 100 ? info.gbps.toFixed(0) : info.gbps.toFixed(1)} GB/s</b>
+                    <i aria-hidden="true">
+                      <em style={{ width: `${Math.max(4, (info.gbps / deviceCeilings[0][1].gbps) * 100)}%` }} />
+                    </i>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="receipt-card-grid">
+            {receipts.map(r => {
+              const items = r.cases.map(row => getStrongestComparison(row.comparisons));
+              const stats = computeStats(items);
+              const hasHistory = Boolean(historyMap[r.id]?.length);
+              return (
+                <article key={r.id} className="receipt-card">
+                  <div className="receipt-card-top">
+                    <span className="suite-pill">{r.suite}</span>
+                    <time>{r.measuredAt}</time>
+                  </div>
+                  <h3>{r.device}</h3>
+                  <p className="chart-note">{r.scope}</p>
+                  <div className="receipt-meta-row">
+                    <span>{r.cases.length} {words('cases', '用例', '件')[lang]}</span>
+                    <span className={`tone-${speedupTone(stats.geo)}`}>gm {formatSpeedup(stats.geo)}</span>
+                    <span>{words('min', '最低', '最小')[lang]} {formatSpeedup(stats.min)}</span>
+                    {r.parityPassed === true && <span className="parity-ok">parity ✓</span>}
+                    {hasHistory && <span className="hist-badge">{words('2 runs', '含历史对比', '履歴あり')[lang]}</span>}
+                  </div>
+                  <small className="receipt-tech">
+                    {r.commit} · {r.protocolId}
+                    {r.torchVersion ? ` · PyTorch ${r.torchVersion}` : ''}
+                    {r.cudaVersion ? ` · CUDA ${r.cudaVersion}` : ''}
+                    {r.threads ? ` · ${r.threads}T` : ''}
+                    {!r.sourceRetained ? ` · ${words('raw retired', '原始文件已归档清理', '元ファイル整理済')[lang]}` : ''}
+                  </small>
+                  <div className="receipt-card-actions">
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      onClick={() => {
+                        setActiveReceiptId(r.id);
+                        setHwFilter('all');
+                        setPrecFilter('all');
+                      }}
+                    >
+                      {words('Inspect cases', '查看明细', 'ケースを見る')[lang]}
+                    </button>
+                    <a
+                      className="text-link"
+                      download={`benchmark-${r.id}.csv`}
+                      href={`data:text/csv;charset=utf-8,${encodeURIComponent(receiptToCsv(r))}`}
+                    >
+                      <Download size={14} /> CSV
+                    </a>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* DRILL-IN DETAIL VIEW (Capability, Hardware, Receipt, or Search) */}
+      {isDrilledIn && (
+        <section className="drill-view">
+          <div className="drill-head">
+            <button type="button" className="quiet-button" onClick={() => resetDrill()}>
+              <ArrowLeft size={15} />
+              {words('Back to overview', '返回总览', '一覧に戻る')[lang]}
+            </button>
+            <div className="drill-title">
+              <h2>
+                {normalizedQuery
+                  ? `${words('Search results for', '搜索结果：', '検索結果: ')[lang]} “${query.trim()}”`
+                  : activeReceipt
+                    ? `${activeReceipt.suite} · ${getHardwareGroup(activeReceipt.device).label}`
+                    : activeCapMeta
+                      ? activeCapMeta.title[lang]
+                      : activeHwMeta?.label}
+              </h2>
+              {activeCapMeta && !normalizedQuery && <p>{activeCapMeta.explain[lang]}</p>}
+              {activeCapMeta && !normalizedQuery && (
+                <p className="metric-hint">
+                  <Gauge size={14} aria-hidden="true" /> {activeCapMeta.metricHint[lang]}
+                </p>
+              )}
+              {activeReceipt && !normalizedQuery && (
+                <p className="chart-note">
+                  {activeReceipt.device} · {activeReceipt.measuredAt} · {activeReceipt.commit} · {activeReceipt.protocolId} · sha256:{activeReceipt.sourceSha256.slice(0, 10)}
+                  {!activeReceipt.sourceRetained && ` · ${words('raw source retired', '原始测量文件已清理', '元ファイル整理済')[lang]}`}
+                </p>
+              )}
+            </div>
+            <div className="drill-stat-pill">
+              <div>
+                <small>{words('Geomean', '几何均值', '幾何平均')[lang]}</small>
+                <b className={`tone-${speedupTone(drillStats.geo)}`}>{formatSpeedup(drillStats.geo)}</b>
+              </div>
+              <div>
+                <small>{words('Min', '最低', '最小')[lang]}</small>
+                <b className={drillStats.min < 0.95 ? 'under' : undefined}>{formatSpeedup(drillStats.min)}</b>
+              </div>
+              <div>
+                <small>{words('Cases', '用例', '件数')[lang]}</small>
+                <b>{drillItems.length}</b>
+              </div>
+            </div>
+          </div>
+
+          {activeReceipt && !normalizedQuery && (
+            <div className="drill-receipt-actions">
+              <a
+                className="text-link"
+                download={`benchmark-${activeReceipt.id}.csv`}
+                href={`data:text/csv;charset=utf-8,${encodeURIComponent(receiptToCsv(activeReceipt))}`}
+              >
+                <Download size={15} /> {words('Download full CSV (with diagnostics)', '下载完整 CSV（含诊断指标）', '診断付き CSV をダウンロード')[lang]}
+              </a>
+            </div>
+          )}
+
+          {/* Heatmap for 56-case Pointwise v2 */}
+          {showHeatmap && (
+            <PointwiseHeatmap
+              receipts={activeReceiptId ? pointwiseReceipts.filter(r => r.id === activeReceiptId) : pointwiseReceipts}
+              lang={lang}
+            />
+          )}
+
+          {/* Case List Controls & Rows */}
+          {visibleRowsBase.length > 0 && (
+            <>
+              <div className="case-controls">
+                {availHwFilters.length > 1 && (
+                  <div className="choices" role="group" aria-label={words('Filter by hardware', '按硬件筛选', '機器で絞り込み')[lang]}>
+                    <button type="button" aria-pressed={hwFilter === 'all'} onClick={() => setHwFilter('all')}>
+                      {words('All devices', '全部硬件', '全機器')[lang]}
+                    </button>
+                    {availHwFilters.map(([key, label]) => (
+                      <button key={key} type="button" aria-pressed={hwFilter === key} onClick={() => setHwFilter(key)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {availPrecFilters.length > 1 && (
+                  <div className="choices" role="group" aria-label={words('Filter by precision', '按精度筛选', '精度で絞り込み')[lang]}>
+                    <button type="button" aria-pressed={precFilter === 'all'} onClick={() => setPrecFilter('all')}>
+                      {words('All dtypes', '全部精度', '全精度')[lang]}
+                    </button>
+                    {availPrecFilters.map(p => (
+                      <button key={p} type="button" aria-pressed={precFilter === p} onClick={() => setPrecFilter(p)}>
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="case-controls-right">
+                  <label className="arch-select">
+                    <span className="sr-only">{words('Sort order', '排序方式', '並び順')[lang]}</span>
+                    <span>
+                      <select id="bench-sort-select" name="bench-sort" value={sortBy} onChange={e => setSortBy(e.target.value as SortMode)}>
+                        <option value="default">{words('Default order', '默认顺序', '既定順')[lang]}</option>
+                        <option value="speedup-desc">{words('Highest speedup', '加速比从高到低', '速度比の高い順')[lang]}</option>
+                        <option value="speedup-asc">{words('Lowest speedup (audit)', '加速比从低到高', '速度比の低い順')[lang]}</option>
+                        <option value="latency-asc">{words('Lowest latency', '耗时从短到长', '時間の短い順')[lang]}</option>
+                      </select>
+                      <ChevronDown size={14} />
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    className="quiet-button diag-toggle"
+                    aria-pressed={showDiag}
+                    onClick={() => setShowDiag(v => !v)}
+                  >
+                    <Cpu size={14} />
+                    {words('Diagnostics', '带宽/尾延迟/显存', '帯域・P99・メモリ')[lang]}
+                  </button>
+                </div>
+              </div>
+
+              {showHeatmap && (
+                <h3 className="sub-section-head">
+                  {words('Explicit precision casts (FP32 ↔ BF16 ↔ FP16)', '显式精度转换（FP32 ↔ BF16 ↔ FP16）', '明示的な精度変換（FP32 ↔ BF16 ↔ FP16）')[lang]}
+                </h3>
+              )}
+
+              <div className="case-list">
+                {filteredRows.map(item => {
+                  const desc = describeCase(item.row.name, item.row.kind, lang);
+                  const isOpen = expandedKey === item.key;
+                  const diag = item.row.diagnostics;
+                  const hasDiag = Boolean(
+                    diag && (diag.gbps !== undefined || diag.tflops !== undefined || diag.p95Us !== undefined || diag.p99Us !== undefined || diag.workspaceBytes !== undefined || diag.trackedBytes !== undefined),
+                  );
+                  const deltaPct = item.prevSpeedup ? ((item.strongest.speedup - item.prevSpeedup) / item.prevSpeedup) * 100 : null;
+                  const maxUs = Math.max(item.row.fastAudioUs, ...item.row.comparisons.map(c => c.otherUs));
+
+                  return (
+                    <article key={item.key} className={`case-row${isOpen ? ' is-open' : ''}`}>
+                      <button
+                        type="button"
+                        className="case-row-main"
+                        aria-expanded={isOpen}
+                        onClick={() => setExpandedKey(isOpen ? null : item.key)}
+                      >
+                        <div className="case-info">
+                          <div className="case-title-line">
+                            <strong>{desc.title}</strong>
+                            <span className="phase-pill">{desc.phase[lang]}</span>
+                            <span className="hw-pill">
+                              {item.hwLabel}
+                              {item.receipt.threads && item.receipt.id.startsWith('a5-xeon-') ? ` · ${item.receipt.threads}T` : ''}
+                            </span>
+                          </div>
+                          <div className="case-sub-line">
+                            <code>{item.row.name}</code>
+                            {desc.params.map(p => <span key={p} className="param-pill">{p}</span>)}
+                          </div>
+                        </div>
+
+                        <div className="case-chart-col">
+                          <SpeedupBar speedup={item.strongest.speedup} scaleMax={scaleMax} />
+                          <span className="case-comp-label">{item.strongest.mode}</span>
+                        </div>
+
+                        <div className="case-score-col">
+                          <b className={`tone-${speedupTone(item.strongest.speedup)}`}>
+                            {formatSpeedup(item.strongest.speedup)}
+                          </b>
+                          <small>
+                            {formatUs(item.row.fastAudioUs)} / {formatUs(item.strongest.otherUs)}
+                          </small>
+                          {deltaPct !== null && Math.abs(deltaPct) >= 0.5 && (
+                            <em className={`delta-chip${deltaPct > 0 ? ' up' : ' down'}`}>
+                              vs {item.prevDate?.slice(5)}: {deltaPct > 0 ? '+' : ''}{deltaPct.toFixed(0)}%
+                            </em>
+                          )}
+                        </div>
+                        <ChevronDown size={16} className="case-chevron" aria-hidden="true" />
+                      </button>
+
+                      {/* Optional inline diagnostics strip */}
+                      {(showDiag || isOpen) && hasDiag && diag && (
+                        <div className="diag-strip">
+                          {diag.gbps !== undefined && (
+                            <BandwidthBar
+                              gbps={diag.gbps}
+                              ceilingGbps={item.receipt.ceilingGbps ?? deviceCeilingByKey.get(item.hwKey)}
+                              lang={lang}
+                            />
+                          )}
+                          {diag.tflops !== undefined && (
+                            <span className="diag-chip">
+                              <span className="diag-label">{words('Compute', '算力', '演算性能')[lang]}</span>
+                              <b>{diag.tflops >= 10 ? diag.tflops.toFixed(1) : diag.tflops.toFixed(2)} TFLOPS</b>
+                            </span>
+                          )}
+                          {(diag.p95Us !== undefined || diag.p99Us !== undefined) && (
+                            <span className="diag-chip">
+                              <span className="diag-label">{words('Tail latency', '尾延迟', '末尾遅延')[lang]}</span>
+                              <b>
+                                {diag.p95Us !== undefined ? `P95 ${formatUs(diag.p95Us)}` : ''}
+                                {diag.p95Us !== undefined && diag.p99Us !== undefined ? ' · ' : ''}
+                                {diag.p99Us !== undefined ? `P99 ${formatUs(diag.p99Us)}` : ''}
+                              </b>
+                            </span>
+                          )}
+                          {diag.workspaceBytes !== undefined && (
+                            <span className="diag-chip">
+                              <span className="diag-label">{words('Workspace', '临时工作区', '作業領域')[lang]}</span>
+                              <b>{formatBytes(diag.workspaceBytes)}</b>
+                            </span>
+                          )}
+                          {diag.trackedBytes !== undefined && (
+                            <span className="diag-chip">
+                              <span className="diag-label">{words('Tracked memory', '追踪显存', '追跡メモリ')[lang]}</span>
+                              <b>{formatBytes(diag.trackedBytes)}</b>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Expanded All-Modes Comparison Panel */}
+                      {isOpen && (
+                        <div className="case-detail">
+                          {desc.note && <p className="case-explain">{desc.note}</p>}
+                          <div className="comp-bars">
+                            <div className="comp-bar-row is-native">
+                              <span className="comp-bar-label">fast-audio</span>
+                              <span className="comp-bar-track">
+                                <i className="native-bar" style={{ width: `${(item.row.fastAudioUs / maxUs) * 100}%` }} />
+                              </span>
+                              <span className="comp-bar-val">{formatUs(item.row.fastAudioUs)}</span>
+                              <span className="comp-bar-sp">{words('baseline', '实测耗时', '実測')[lang]}</span>
+                            </div>
+                            {[...item.row.comparisons]
+                              .sort((a, b) => a.otherUs - b.otherUs)
+                              .map((comp, idx) => (
+                                <div key={comp.mode + idx} className={`comp-bar-row${idx === 0 ? ' is-strongest' : ''}`}>
+                                  <span className="comp-bar-label">
+                                    {comp.mode}
+                                    {idx === 0 && <em>{words('strongest', '最强', '最強')[lang]}</em>}
+                                  </span>
+                                  <span className="comp-bar-track">
+                                    <i className="torch-bar" style={{ width: `${(comp.otherUs / maxUs) * 100}%` }} />
+                                  </span>
+                                  <span className="comp-bar-val">{formatUs(comp.otherUs)}</span>
+                                  <span className="comp-bar-sp">
+                                    <b className={`tone-${speedupTone(comp.speedup)}`}>{formatSpeedup(comp.speedup)}</b>
+                                  </span>
+                                </div>
+                              ))}
+                          </div>
+                          <div className="case-receipt-foot">
+                            <span>
+                              {item.receipt.suite} · {item.receipt.device} · {item.receipt.measuredAt} · {item.receipt.commit} · {item.receipt.protocolId}
+                              {item.prevSpeedup !== undefined && item.prevDate && ` · ${words('Prior', '上次', '前回')[lang]} (${item.prevDate}): ${formatSpeedup(item.prevSpeedup)}`}
+                            </span>
+                            <a
+                              className="text-link"
+                              download={`benchmark-${item.receipt.id}.csv`}
+                              href={`data:text/csv;charset=utf-8,${encodeURIComponent(receiptToCsv(item.receipt))}`}
+                            >
+                              <Download size={13} /> CSV
+                            </a>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+                {filteredRows.length === 0 && (
+                  <p className="empty">
+                    {words('No workloads match your current filter.', '当前筛选下没有匹配的用例。', '条件に一致するケースがありません。')[lang]}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          {normalizedQuery && drillItems.length === 0 && (
+            <p className="empty">
+              {words('No workloads matched your search.', '未找到匹配的算子或场景，试试搜索 SDPA、Conv1d、RVQ 或 RTX 4090。', '一致するケースが見つかりません。')[lang]}
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* Archived Superseded Runs & Non-Publishable Reference Baseline */}
+      {archived.length > 0 && (
+        <details className="archive-section">
+          <summary>
+            <Archive size={16} />
+            <span>
+              {words(
+                `Archive & unoptimized reference records (${archived.length})`,
+                `历史归档与参考基线（${archived.length} 份，不计入正式成绩）`,
+                `過去の記録・参照ベースライン（${archived.length} 件・公開集計外）`,
+              )[lang]}
+            </span>
+            <ChevronDown size={15} className="archive-caret" />
+          </summary>
+          <p className="chart-note">
+            {words(
+              'Includes superseded L4 / RTX 3090 receipts replaced by newer runs, plus the unoptimized portable Cpu::Reference baseline kept purely for audit honesty.',
+              '包含已被新测试取代的 L4 / RTX 3090 历史记录，以及未优化的纯便携 Cpu::Reference 对照基线（仅作审计留档，不混入发布指标）。',
+              '新しい測定に置き換わった L4 / RTX 3090 の記録と、監査用に残している未最適化の Cpu::Reference 参照結果です。',
+            )[lang]}
+          </p>
+          <div className="archive-list">
+            {archived.map(r => {
+              const isExp = expandedArchiveId === r.id;
+              return (
+                <div key={r.id} className="archive-item">
+                  <button
+                    type="button"
+                    className="archive-row"
+                    aria-expanded={isExp}
+                    onClick={() => setExpandedArchiveId(isExp ? null : r.id)}
+                  >
+                    <span className="archive-id">{r.id}</span>
+                    <span className={`archive-badge ${r.publishable ? 'superseded' : 'reference'}`}>
+                      {r.publishable ? 'superseded' : 'reference (pub=0)'}
+                    </span>
+                    <span className="archive-dev">{r.device}</span>
+                    <time>{r.measuredAt}</time>
+                    <span>{r.cases.length} {words('cases', '项', '件')[lang]}</span>
+                    <ChevronDown size={14} />
+                  </button>
+                  {isExp && (
+                    <div className="table-scroll archive-table-wrap">
+                      <table className="bench-table">
+                        <thead>
+                          <tr>
+                            <th>{words('Case', '用例', 'ケース')[lang]}</th>
+                            <th>fast-audio</th>
+                            <th>{words('Strongest PyTorch', '最强 PyTorch 对比', '最強 PyTorch 比較')[lang]}</th>
+                            <th>{words('Speedup', '速度比', '速度比')[lang]}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {r.cases.map(c => {
+                            const best = getStrongestComparison(c.comparisons);
+                            return (
+                              <tr key={c.name}>
+                                <th>{c.name}</th>
+                                <td>{formatUs(c.fastAudioUs)}</td>
+                                <td>{best.mode} · {formatUs(best.otherUs)}</td>
+                                <td>
+                                  <b className={best.speedup < 0.95 ? 'under' : undefined}>
+                                    {formatSpeedup(best.speedup)}
+                                  </b>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      )}
+    </div>
+  );
 }

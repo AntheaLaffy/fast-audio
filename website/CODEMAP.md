@@ -28,7 +28,7 @@ Component filenames refer to `src/components/`. This table owns the website tree
 | `CodeShowcase.tsx`, `ApiResults.tsx`, `src/data/apiSearch.ts` | Symbol and example tabs, module filters, ranked type and method matches, declarations and related examples |
 | `CodeBlock.tsx`, `SyntaxHighlight.tsx`, `src/data/codeExamples.ts` | Localized examples mapped to qualified Rust paths, code highlighting, clipboard and download |
 | `scripts/index-api.py`, `src/data/api-index.json` | Default-feature Rustdoc declarations, item kinds, method names and signatures |
-| `BenchmarkArena.tsx`, `ReceiptBenchmarks.tsx`, `src/data/benchmarks.ts`, `src/data/benchmarkReceipts.json` | Dated A/B measurement suites and hardware receipts, per-case comparator modes and floor results, historical training baseline and CSV |
+| `BenchmarkArena.tsx`, `ReceiptBenchmarks.tsx`, `BenchmarkCharts.tsx`, `PointwiseHeatmap.tsx`, `src/data/benchmarks.ts`, `src/data/benchmarkCatalog.ts`, `src/data/benchmarkReceipts.json` | Three-tier benchmark explorer grouped by six audio AI capabilities and hardware, trilingual case decoder, speedup charts, 56-case pointwise layout heatmap, diagnostics/history/archive views and CSV export |
 | `benchmark-sources.json`, `scripts/update-benchmarks.py` | Latest structured-receipt selectors, date/file exclusions, legacy extraction and benchmark publication receipt v1 consumer |
 | `ArchitectureStack.tsx`, `CoverageMatrix.tsx`, `RoadmapSection.tsx`, `src/data/coverage.ts` | Execution layers, FP32 capabilities and release milestones |
 | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `public/.nojekyll` | Dependencies, type checks and deployable static output |

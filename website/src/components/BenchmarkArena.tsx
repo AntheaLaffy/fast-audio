@@ -5,7 +5,7 @@ import { ui, words, type Lang } from '../data/i18n';
 
 const ReceiptBenchmarks = lazy(() => import('./ReceiptBenchmarks').then(module => ({ default: module.ReceiptBenchmarks })));
 
-const tabs = { latest: words('Latest receipts','最新测量','最新レシート'), gpu: words('Training v1 · GPU history','Training v1 · GPU 历史','Training v1 · GPU 履歴'), cpu: words('Training v1 · CPU history','Training v1 · CPU 历史','Training v1 · CPU 履歴'), history: words('Optimization history','优化历史','最適化の履歴') };
+const tabs = { latest: words('Explorer · Latest','最新实测导览','最新の実測一覧'), gpu: words('Training v1 · GPU','Training v1 · GPU 历史','Training v1 · GPU 履歴'), cpu: words('Training v1 · CPU','Training v1 · CPU 历史','Training v1 · CPU 履歴'), history: words('Optimization story','优化演进史','最適化の履歴') };
 const families = {all:ui.all, dense:words('Dense','稠密','行列'), waveform:words('Waveform','波形','波形'), spectrum:words('Spectrum','频谱','スペクトル')};
 const stageJa = [
   ['学習の初期ベースライン','CPU と GPU で共通の形状を固定し、勾配と SGD 更新を含む学習ステップを測定しました。'],
