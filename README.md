@@ -1,6 +1,6 @@
 # fast-audio
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 A performance-first Rust audio deep learning framework for Intel CPUs and NVIDIA GPUs.
 
@@ -300,4 +300,4 @@ latency summaries. See the [declared scope and limits](docs/gtcrn-characterizati
 
 ## License
 
-`fast-audio` is licensed under the [MITNC-1.0 (MIT + NO CLAUDE License)](LICENSE). Vendored third-party references (such as `models/gtcrn`) retain their original licenses.
+`fast-audio` is licensed under the [MITNC-1.1 (MIT + No Capture License)](LICENSE). Vendored third-party references (such as `models/gtcrn`) retain their original licenses.
