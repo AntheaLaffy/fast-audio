@@ -303,9 +303,9 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
           </h2>
           <p>
             {words(
-              'Every case is scored against the strongest compatible PyTorch mode (eager, compile, CUDA Graph, flash, or cuDNN). No averages hide a slow case.',
-              '每一项都直接对比最强兼容的 PyTorch 模式（eager / compile / CUDA Graph / flash / cuDNN），绝不用平均数掩盖单项短板。',
-              '全ケースを最強の PyTorch モードと比較し、平均値で遅いケースを隠しません。',
+              'Every case is scored against the strongest compatible PyTorch mode (eager, compile, CUDA Graph, flash, flex_attention, or cuDNN). No averages hide a slow case.',
+              '每一项都直接对比最强兼容的 PyTorch 模式（eager / compile / CUDA Graph / flash / flex_attention / cuDNN），绝不用平均数掩盖单项短板。',
+              '全ケースを最強の PyTorch モード（eager / compile / CUDA Graph / flash / flex_attention / cuDNN）と比較し、平均値で遅いケースを隠しません。',
             )[lang]}
           </p>
         </div>

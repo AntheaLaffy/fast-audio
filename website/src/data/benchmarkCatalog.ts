@@ -128,9 +128,9 @@ export const CAPABILITIES: CapabilityMeta[] = [
       '1 ステップの時間、追跡メモリ、大規模モデルでの TFLOPS に注目してください。',
     ),
     tags: {
-      en: ['Audio Transformer', 'SwiGLU / MLP', 'DAC Conv1d', 'RVQ STE'],
-      zh: ['音频 Transformer', 'SwiGLU / MLP', 'DAC 卷积', 'RVQ 量化训练'],
-      ja: ['音声 Transformer', 'SwiGLU / MLP', 'DAC Conv1d', 'RVQ 量子化学習'],
+      en: ['Audio Transformer', 'SwiGLU / MLP', 'DAC Conv1d', 'RVQ STE', 'Packed RoPE+SDPA'],
+      zh: ['音频 Transformer', 'SwiGLU / MLP', 'DAC 卷积', 'RVQ 量化训练', '打包变长训练'],
+      ja: ['音声 Transformer', 'SwiGLU / MLP', 'DAC Conv1d', 'RVQ 量子化学習', 'パック RoPE+SDPA'],
     },
   },
   {
@@ -163,24 +163,24 @@ export const CAPABILITIES: CapabilityMeta[] = [
     index: '03',
     title: words('Attention & sequence', '注意力与序列理解', 'アテンションと系列'),
     tagline: words(
-      'FlashAttention-2, RoPE, norms, and loss blocks',
-      '长音频上下文核心组件（含因果掩码与归一化）',
-      '長い音声の文脈を捉える中核ブロック',
+      'FlashAttention-2, masked/packed SDPA, extended RoPE, and norms',
+      '长音频上下文、块稀疏/打包注意力、扩展 RoPE 与归一化',
+      'FlashAttention-2、マスク・パック SDPA、拡張 RoPE、正規化',
     ),
     explain: words(
-      'Sequence blocks let an audio model connect syllables across seconds of sound. Includes MHA/GQA FlashAttention-2 across lengths T=512–4096 plus RMSNorm, RoPE, SwiGLU, Softmax, and CrossEntropy.',
-      '序列模块决定模型能否记住几秒钟语音里的前后文。覆盖长度 T=512 到 4096 的 FlashAttention-2（MHA/GQA），以及位置编码、归一化、激活与交叉熵损失。',
-      '音声の前後関係をつなぐ系列処理です。系列長 T=512〜4096 の FlashAttention-2（MHA/GQA）に加え、RoPE・RMSNorm・Softmax・交差エントロピーを含みます。',
+      'Sequence blocks let an audio model connect syllables across seconds of sound. Covers MHA/GQA FlashAttention-2 (T=512–4096), block-skipping sliding/chunk/packed/bool/bias masks, Interleaved/YaRN RoPE, RMSNorm, Softmax, and CrossEntropy.',
+      '序列模块决定模型能否记住几秒钟语音里的前后文。覆盖长度 T=512 到 4096 的 FlashAttention-2、滑动窗口/流式分块/变长打包/布尔与加性偏置注意力、Interleaved/YaRN RoPE、归一化与交叉熵损失。',
+      '音声の前後関係をつなぐ系列処理です。FlashAttention-2（T=512〜4096）、スライディング窓・チャンク・可変長パック・ブール/加算バイアス SDPA、拡張 RoPE、RMSNorm、Softmax、交差エントロピーを含みます。',
     ),
     metricHint: words(
-      'Check how latency scales with sequence length T and whether workspace stays minimal.',
-      '观察耗时随序列长度 T 的增长趋势，以及临时工作区（workspace）是否精简。',
-      '系列長 T に応じた時間の伸びと、一時ワークスペースの小ささを確認できます。',
+      'Check how block-sparse masks skip empty tiles vs flex_attention, and how latency scales with length T.',
+      '对比块稀疏掩码相对 PyTorch flex_attention 跳过的无效计算，以及耗时随序列长度 T 的增长趋势。',
+      'ブロック疎マスクによるタイルスキップ効果（対 flex_attention）と系列長 T に応じた時間の伸びを確認できます。',
     ),
     tags: {
-      en: ['FlashAttention-2', 'GQA / Causal', 'RoPE', 'RMSNorm / Softmax'],
-      zh: ['FlashAttention-2', '分组查询注意力', '旋转位置编码', '归一化 / 损失'],
-      ja: ['FlashAttention-2', 'GQA / 因果', 'RoPE', '正規化・損失'],
+      en: ['FlashAttention-2', 'Masked / Packed SDPA', 'Sliding / Chunk', 'YaRN / Packed RoPE'],
+      zh: ['FlashAttention-2', '变长打包 / 掩码', '滑动窗口 / 分块', 'YaRN / 交错 RoPE'],
+      ja: ['FlashAttention-2', 'マスク・パック SDPA', '窓・チャンク', 'YaRN・パック RoPE'],
     },
   },
   {
@@ -286,6 +286,7 @@ export function classifyCase(receiptId: string, caseName: string, kind: string):
   const n = caseName.toLowerCase();
   if (receiptId.startsWith('pointwise-v2-') || n.startsWith('cast_')) return 'precision-layout';
   if (
+    n.startsWith('e2e_') ||
     n.includes('transformer') ||
     n.includes('typedtape') ||
     n.includes('tape_step') ||
@@ -638,6 +639,129 @@ export function describeCase(name: string, kind: string, lang: Lang): CaseDescri
       phase,
       params: ['2048×4096', 'BF16'],
       note: pick('Measures token prediction error over a 4,096-token audio vocabulary.', '在 4,096 词表规模下衡量离散音频令牌的预测误差。', '4,096 語彙の音声トークン予測誤差を計算します。'),
+    };
+  }
+
+  if (n.startsWith('e2e_packed_rope_sdpa_step_')) {
+    params.push(pick('Packed cu_seqlens', '变长打包', '可変長パック'), pick('Dynamic metadata', '动态元数据', '動的メタデータ'));
+    return {
+      title: pick('Packed RoPE + SDPA training step', '变长打包 RoPE + 注意力整步训练', 'パック RoPE + SDPA 学習ステップ'),
+      phase: words('Training step', '训练步', '学習ステップ'),
+      params,
+      note: pick(
+        'Zero-recapture single CUDA Graph training step combining per-segment packed RoPE and block-sparse SDPA driven by a 64-byte StepControlBlock.',
+        '由 64 字节 StepControlBlock 驱动动态分段长度与位置偏移，单次 CUDA Graph 零重捕获执行打包 RoPE 与块稀疏注意力完整训练步。',
+        '64 バイトの StepControlBlock で動的 cu_seqlens と位置オフセットを渡し、再記録なしの単一 CUDA Graph で実行する学習ステップです。',
+      ),
+    };
+  }
+
+  if (n.startsWith('rope_')) {
+    if (n.includes('halfsplit')) params.push('HalfSplit');
+    if (n.includes('interleaved')) params.push('Interleaved');
+    if (n.includes('yarn')) params.push('YaRN');
+    if (n.includes('packed')) params.push(pick('Packed cu_seqlens', '变长打包分段重置', 'パック区間リセット'));
+    return {
+      title: n.includes('yarn')
+        ? pick('RoPE · HalfSplit + YaRN scaling', 'RoPE 旋转位置编码（HalfSplit + YaRN 长上下文缩放）', 'RoPE（HalfSplit + YaRN スケーリング）')
+        : pick('RoPE · Interleaved + Packed cu_seqlens', 'RoPE 旋转位置编码（交错布局 + 变长打包重置）', 'RoPE（インターリーブ + パック区間リセット）'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: n.includes('yarn')
+        ? pick(
+          'Extends effective audio context length with YaRN frequency scaling in standard half-split RoPE layout.',
+          '标准 HalfSplit 布局配合 YaRN 频率缩放，用于平滑外推超长音频序列上下文。',
+          '標準 HalfSplit 配置に YaRN 周波数スケーリングを組み合わせ、長い音声系列へ拡張します。',
+        )
+        : pick(
+          'Adjacent-pair interleaved RoPE resetting positions independently for each packed audio segment via cu_seqlens.',
+          '相邻奇偶交错布局（Interleaved），按 cu_seqlens 为同一批次中打包的多条音频独立重置位置计数。',
+          '隣接ペアのインターリーブ配置で、cu_seqlens に従いパック内の各音声クリップ先頭で位置をリセットします。',
+        ),
+    };
+  }
+
+  if (n.startsWith('sdpa_sliding_window_')) {
+    params.push(pick('Sliding Window', '滑动窗口', 'スライディング窓'));
+    return {
+      title: pick('Masked SDPA · Sliding Window', '块稀疏注意力 · 滑动窗口（Sliding Window）', 'ブロック疎 SDPA · スライディング窓'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: pick(
+        'Block-skipping local window attention—skips out-of-window KV tiles to accelerate long-audio encoders.',
+        '仅关注当前帧附近的局部窗口，跳过窗口外全部 KV 计算块，大幅降低长音频注意力开销。',
+        '局所窓外の KV タイルを丸ごとスキップし、長い音声エンコーダを高速化します。',
+      ),
+    };
+  }
+
+  if (n.startsWith('sdpa_streaming_chunk_')) {
+    params.push(pick('Streaming Chunk', '流式分块', 'ストリーミングチャンク'));
+    return {
+      title: pick('Masked SDPA · Streaming Chunk', '块稀疏注意力 · 流式分块（Streaming Chunk）', 'ブロック疎 SDPA · ストリーミングチャンク'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: pick(
+        'Chunk-causal attention with bounded left context built for low-latency live speech encoders.',
+        '面向低延迟实时语音编码器的分块因果注意力，限定左侧历史窗口并跳过无效计算块。',
+        '低遅延な実時間音声エンコーダ向けのチャンク因果アテンション。',
+      ),
+    };
+  }
+
+  if (n.startsWith('sdpa_packed_cu_seqlens_')) {
+    params.push(pick('Packed cu_seqlens', '变长打包', '可変長パック'));
+    return {
+      title: pick('Packed SDPA · Variable-length cu_seqlens', '变长打包注意力（Packed cu_seqlens）', '可変長パック SDPA（cu_seqlens）'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: pick(
+        'Packs variable-length audio clips end-to-end with zero padding waste and strict cross-clip isolation.',
+        '把多条长短不一的音频无缝拼成一条序列，零填充浪费且不同音频片段间严格隔离。',
+        '長さの異なる複数音声をパディングなしで詰め、クリップ間を厳密に遮断して計算します。',
+      ),
+    };
+  }
+
+  if (n.startsWith('sdpa_packed_padded_dense_baseline_')) {
+    params.push(pick('Dense Padded Baseline', '稠密填充对照', '密パディング対照'));
+    return {
+      title: pick('SDPA · Dense Padded Baseline (vs Packed)', '注意力 · 稠密填充对照基线', 'SDPA · パディング密計算ベースライン'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: pick(
+        'Control workload measuring the real end-to-end speedup of sequence packing over traditional zero-padded dense batches.',
+        '对照基线：用来直观衡量变长打包相比传统“补零对齐后稠密计算”的真实收益。',
+        '従来のゼロパディング付き密計算に対する、シーケンスパッキングの実効加速を示す対照負荷です。',
+      ),
+    };
+  }
+
+  if (n.startsWith('sdpa_bool_mask_')) {
+    params.push(pick('Bool Mask', '布尔掩码', 'ブールマスク'));
+    return {
+      title: pick('Masked SDPA · Arbitrary Bool Mask', '任意布尔掩码注意力（Bool Mask）', '任意ブールマスク SDPA'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: pick(
+        'Arbitrary 2D/4D boolean mask with bit-packed tile skipping and exact 0.0 output (zero NaNs) on fully masked rows.',
+        '支持任意 2D/4D 布尔掩码，通过位压缩跳过全空块，全屏蔽行严格输出 0 且零 NaN。',
+        '任意の 2D/4D ブールマスクに対応し、ビット圧縮タイルスキップで全遮断行も NaN なく 0 を出力します。',
+      ),
+    };
+  }
+
+  if (n.startsWith('sdpa_additive_bias_')) {
+    params.push(pick('Additive Bias', '加性偏置', '加算バイアス'), pick('dBias grad', '偏置梯度', 'dBias 勾配'));
+    return {
+      title: pick('Masked SDPA · Differentiable Additive Bias', '可微加性偏置注意力（Additive Bias）', '微分可能な加算バイアス SDPA'),
+      phase: words('Fwd + Bwd', '前向+反向', '順+逆伝播'),
+      params,
+      note: pick(
+        'Supports arbitrary float attention bias (such as ALiBi or relative bias) with fused broadcast dBias backward reduction.',
+        '支持任意浮点注意力偏置（如 ALiBi / 相对位置偏置），并在反向传播中融合计算广播 dBias 梯度。',
+        'ALiBi や相対位置バイアスなどの任意加算バイアスと、ブロードキャスト dBias 勾配の融合逆伝播に対応します。',
+      ),
     };
   }
 

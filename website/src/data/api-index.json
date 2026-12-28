@@ -145,8 +145,28 @@
     "signature": "pub fn sdpa( &mut self, query: Value, key: Value, value: Value, scale: Option<f32>, is_causal: bool, ) -> Result<Value>"
    },
    {
+    "name": "sdpa_window",
+    "signature": "pub fn sdpa_window( &mut self, query: Value, key: Value, value: Value, scale: Option<f32>, left: usize, right: Option<usize>, ) -> Result<Value>"
+   },
+   {
+    "name": "sdpa_chunk",
+    "signature": "pub fn sdpa_chunk( &mut self, query: Value, key: Value, value: Value, scale: Option<f32>, chunk_size: usize, left_chunks: usize, causal_in_chunk: bool, ) -> Result<Value>"
+   },
+   {
+    "name": "sdpa_packed",
+    "signature": "pub fn sdpa_packed( &mut self, query: Value, key: Value, value: Value, cu_seqlens: Value, scale: Option<f32>, is_causal: bool, window_left: Option<usize>, ) -> Result<Value>"
+   },
+   {
+    "name": "sdpa_masked",
+    "signature": "pub fn sdpa_masked( &mut self, query: Value, key: Value, value: Value, attn_mask: Value, scale: Option<f32>, ) -> Result<Value>"
+   },
+   {
     "name": "rope",
     "signature": "pub fn rope( &mut self, input: Value, seq_axis: usize, rotary_dim: Option<usize>, base: f32, position_offset: usize, ) -> Result<Value>"
+   },
+   {
+    "name": "rope_with_spec",
+    "signature": "pub fn rope_with_spec( &mut self, input: Value, spec: RopeSpec, cu_seqlens: Option<Value>, pos_offset: Option<Value>, ) -> Result<Value>"
    },
    {
     "name": "conv_transpose1d",
@@ -1809,6 +1829,78 @@
   ]
  },
  {
+  "name": "MaskedSdpaBackward",
+  "module": "cpu",
+  "kind": "struct",
+  "decl": "pub struct MaskedSdpaBackward { /* private fields */ }",
+  "methods": [
+   {
+    "name": "new",
+    "signature": "pub fn new( operand: SdpaOperand, spec: SdpaSpec, dtype: DType, query: &Layout, key: &Layout, value: &Layout, upstream: &Layout, output: &Layout, ) -> Result<Self>"
+   },
+   {
+    "name": "spec",
+    "signature": "pub fn spec(&self) -> SdpaSpec"
+   },
+   {
+    "name": "operand",
+    "signature": "pub fn operand(&self) -> SdpaOperand"
+   },
+   {
+    "name": "dtype",
+    "signature": "pub fn dtype(&self) -> DType"
+   },
+   {
+    "name": "input_dependencies",
+    "signature": "pub fn input_dependencies(&self) -> [bool; 4]"
+   },
+   {
+    "name": "workspace_bytes",
+    "signature": "pub fn workspace_bytes(&self) -> usize"
+   },
+   {
+    "name": "host_metadata_bytes",
+    "signature": "pub fn host_metadata_bytes(&self) -> usize"
+   },
+   {
+    "name": "run",
+    "signature": "pub fn run( &self, query: Option<&TypedView<'_>>, key: Option<&TypedView<'_>>, value: Option<&TypedView<'_>>, mask_or_cu: Option<&TypedTensor>, ctrl: Option<&StepControlBlock>, upstream: &TypedView<'_>, output: &mut TypedViewMut<'_>, mode: GradientMode, ) -> Result<()>"
+   }
+  ]
+ },
+ {
+  "name": "MaskedSdpaPlan",
+  "module": "cpu",
+  "kind": "struct",
+  "decl": "pub struct MaskedSdpaPlan { /* private fields */ }",
+  "methods": [
+   {
+    "name": "new",
+    "signature": "pub fn new( spec: SdpaSpec, dtype: DType, query: &Layout, key: &Layout, value: &Layout, output: &Layout, ) -> Result<Self>"
+   },
+   {
+    "name": "spec",
+    "signature": "pub fn spec(&self) -> SdpaSpec"
+   },
+   {
+    "name": "dtype",
+    "signature": "pub fn dtype(&self) -> DType"
+   },
+   {
+    "name": "workspace_bytes",
+    "signature": "pub fn workspace_bytes(&self) -> usize"
+   },
+   {
+    "name": "host_metadata_bytes",
+    "signature": "pub fn host_metadata_bytes(&self) -> usize"
+   },
+   {
+    "name": "run",
+    "signature": "pub fn run( &self, query: &TypedView<'_>, key: &TypedView<'_>, value: &TypedView<'_>, mask_or_cu: Option<&TypedTensor>, ctrl: Option<&StepControlBlock>, output: &mut TypedViewMut<'_>, ) -> Result<()>"
+   }
+  ]
+ },
+ {
   "name": "MatmulBackward",
   "module": "cpu",
   "kind": "struct",
@@ -2593,6 +2685,78 @@
   ]
  },
  {
+  "name": "TypedRopeBackward",
+  "module": "cpu",
+  "kind": "struct",
+  "decl": "pub struct TypedRopeBackward { /* private fields */ }",
+  "methods": [
+   {
+    "name": "new",
+    "signature": "pub fn new( spec: &RopeSpec, dtype: DType, upstream: &Layout, output: &Layout, has_cu_seqlens: bool, has_pos_offset: bool, ) -> Result<Self>"
+   },
+   {
+    "name": "spec",
+    "signature": "pub fn spec(&self) -> &RopeSpec"
+   },
+   {
+    "name": "dtype",
+    "signature": "pub fn dtype(&self) -> DType"
+   },
+   {
+    "name": "input_required",
+    "signature": "pub fn input_required(&self) -> bool"
+   },
+   {
+    "name": "input_dependencies",
+    "signature": "pub fn input_dependencies(&self) -> [bool; 4]"
+   },
+   {
+    "name": "workspace_bytes",
+    "signature": "pub fn workspace_bytes(&self) -> usize"
+   },
+   {
+    "name": "host_metadata_bytes",
+    "signature": "pub fn host_metadata_bytes(&self) -> usize"
+   },
+   {
+    "name": "run",
+    "signature": "pub fn run( &self, upstream: &TypedView<'_>, cu_seqlens: Option<&TypedTensor>, pos_offset: Option<&TypedTensor>, ctrl: Option<&StepControlBlock>, output: &mut TypedViewMut<'_>, mode: GradientMode, ) -> Result<()>"
+   }
+  ]
+ },
+ {
+  "name": "TypedRopePlan",
+  "module": "cpu",
+  "kind": "struct",
+  "decl": "pub struct TypedRopePlan { /* private fields */ }",
+  "methods": [
+   {
+    "name": "new",
+    "signature": "pub fn new( spec: &RopeSpec, dtype: DType, input: &Layout, output: &Layout, ) -> Result<Self>"
+   },
+   {
+    "name": "spec",
+    "signature": "pub fn spec(&self) -> &RopeSpec"
+   },
+   {
+    "name": "dtype",
+    "signature": "pub fn dtype(&self) -> DType"
+   },
+   {
+    "name": "workspace_bytes",
+    "signature": "pub fn workspace_bytes(&self) -> usize"
+   },
+   {
+    "name": "host_metadata_bytes",
+    "signature": "pub fn host_metadata_bytes(&self) -> usize"
+   },
+   {
+    "name": "run",
+    "signature": "pub fn run( &self, input: &TypedView<'_>, cu_seqlens: Option<&TypedTensor>, pos_offset: Option<&TypedTensor>, ctrl: Option<&StepControlBlock>, output: &mut TypedViewMut<'_>, ) -> Result<()>"
+   }
+  ]
+ },
+ {
   "name": "TypedTape",
   "module": "cpu",
   "kind": "struct",
@@ -2940,10 +3104,36 @@
   "methods": []
  },
  {
+  "name": "RopeLayout",
+  "module": "",
+  "kind": "enum",
+  "decl": "#[repr(i32)]pub enum RopeLayout { HalfSplit = 0, Interleaved = 1, }",
+  "methods": []
+ },
+ {
+  "name": "RopeScaling",
+  "module": "",
+  "kind": "enum",
+  "decl": "pub enum RopeScaling { None, Linear { factor: f32, }, NtkAware { factor: f32, }, Yarn { factor: f32, original_max_position_embeddings: usize, beta_fast: f32, beta_slow: f32, attention_factor: Option<f32>, }, }",
+  "methods": [
+   {
+    "name": "mscale",
+    "signature": "pub fn mscale(&self) -> f32"
+   }
+  ]
+ },
+ {
+  "name": "SdpaMask",
+  "module": "",
+  "kind": "enum",
+  "decl": "pub enum SdpaMask { None, Causal, SlidingWindow { left: usize, right: Option<usize>, }, StreamingChunk { chunk_size: usize, left_chunks: usize, causal_in_chunk: bool, }, PackedCuSeqlens { max_segments: usize, is_causal: bool, window_left: Option<usize>, }, BoolMask { mask_batch: usize, mask_heads: usize, }, AdditiveBias { mask_batch: usize, mask_heads: usize, bias_dtype: DType, }, }",
+  "methods": []
+ },
+ {
   "name": "SdpaOperand",
   "module": "",
   "kind": "enum",
-  "decl": "#[repr(i32)]pub enum SdpaOperand { Query = 0, Key = 1, Value = 2, }",
+  "decl": "#[repr(i32)]pub enum SdpaOperand { Query = 0, Key = 1, Value = 2, Bias = 3, }",
   "methods": []
  },
  {
@@ -4790,6 +4980,22 @@
     "signature": "pub fn new( shape: &Shape, seq_axis: usize, rotary_dim: Option<usize>, base: f32, position_offset: usize, ) -> Result<Self>"
    },
    {
+    "name": "with_layout",
+    "signature": "pub fn with_layout(self, layout: RopeLayout) -> Self"
+   },
+   {
+    "name": "with_scaling",
+    "signature": "pub fn with_scaling(self, scaling: RopeScaling) -> Result<Self>"
+   },
+   {
+    "name": "with_packed_segments",
+    "signature": "pub fn with_packed_segments(self, max_segments: usize) -> Result<Self>"
+   },
+   {
+    "name": "with_dynamic_pos_offset",
+    "signature": "pub fn with_dynamic_pos_offset(self) -> Self"
+   },
+   {
     "name": "shape",
     "signature": "pub fn shape(&self) -> &Shape"
    },
@@ -4818,12 +5024,40 @@
     "signature": "pub fn position_offset(&self) -> usize"
    },
    {
+    "name": "layout",
+    "signature": "pub fn layout(&self) -> RopeLayout"
+   },
+   {
+    "name": "scaling",
+    "signature": "pub fn scaling(&self) -> RopeScaling"
+   },
+   {
+    "name": "max_segments",
+    "signature": "pub fn max_segments(&self) -> Option<usize>"
+   },
+   {
+    "name": "has_dynamic_pos_offset",
+    "signature": "pub fn has_dynamic_pos_offset(&self) -> bool"
+   },
+   {
+    "name": "mscale",
+    "signature": "pub fn mscale(&self) -> f32"
+   },
+   {
     "name": "batch",
     "signature": "pub fn batch(&self) -> usize"
    },
    {
     "name": "num_heads",
     "signature": "pub fn num_heads(&self) -> usize"
+   },
+   {
+    "name": "inv_freq_f64",
+    "signature": "pub fn inv_freq_f64(&self) -> Vec<f64>"
+   },
+   {
+    "name": "inv_freq_f32",
+    "signature": "pub fn inv_freq_f32(&self) -> Vec<f32>"
    },
    {
     "name": "build_tables",
@@ -4950,6 +5184,10 @@
     "signature": "pub fn new( batch: usize, num_heads: usize, num_kv_heads: usize, seq_q: usize, seq_k: usize, head_dim: usize, scale: Option<f32>, is_causal: bool, ) -> Result<Self>"
    },
    {
+    "name": "new_masked",
+    "signature": "pub fn new_masked( batch: usize, num_heads: usize, num_kv_heads: usize, seq_q: usize, seq_k: usize, head_dim: usize, scale: Option<f32>, mask: SdpaMask, ) -> Result<Self>"
+   },
+   {
     "name": "batch",
     "signature": "pub fn batch(&self) -> usize"
    },
@@ -4980,6 +5218,22 @@
    {
     "name": "is_causal",
     "signature": "pub fn is_causal(&self) -> bool"
+   },
+   {
+    "name": "mask",
+    "signature": "pub fn mask(&self) -> SdpaMask"
+   },
+   {
+    "name": "is_standard_mask",
+    "signature": "pub fn is_standard_mask(&self) -> bool"
+   },
+   {
+    "name": "requires_mask_input",
+    "signature": "pub fn requires_mask_input(&self) -> bool"
+   },
+   {
+    "name": "is_block_sparse",
+    "signature": "pub fn is_block_sparse(&self) -> bool"
    },
    {
     "name": "query_shape",
@@ -5084,6 +5338,38 @@
    {
     "name": "axis_len",
     "signature": "pub fn axis_len(&self) -> usize"
+   }
+  ]
+ },
+ {
+  "name": "StepControlBlock",
+  "module": "",
+  "kind": "struct",
+  "decl": "#[repr(C, align(64))]pub struct StepControlBlock { pub pos_offset: i32, pub kv_len: i32, pub active_batch: i32, pub active_tokens: i32, pub num_segments: i32, pub pad_sentinel: i32, pub step: u64, pub reserved: [u64; 4], }",
+  "methods": [
+   {
+    "name": "new",
+    "signature": "pub const fn new() -> Self"
+   },
+   {
+    "name": "with_pos_offset",
+    "signature": "pub const fn with_pos_offset(self, pos_offset: i32) -> Self"
+   },
+   {
+    "name": "with_kv_len",
+    "signature": "pub const fn with_kv_len(self, kv_len: i32) -> Self"
+   },
+   {
+    "name": "with_active_batch",
+    "signature": "pub const fn with_active_batch(self, active_batch: i32) -> Self"
+   },
+   {
+    "name": "with_packed_segments",
+    "signature": "pub const fn with_packed_segments( self, num_segments: i32, active_tokens: i32, ) -> Self"
+   },
+   {
+    "name": "with_step",
+    "signature": "pub const fn with_step(self, step: u64) -> Self"
    }
   ]
  },
