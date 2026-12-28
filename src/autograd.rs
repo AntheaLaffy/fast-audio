@@ -30,8 +30,8 @@ use crate::{
     BinaryOp, BmmSpec, CastSpec, CatSpec, CenteredStftSpec, Conv1dSpec, Conv2dSpec,
     ConvTranspose1dSpec, DType, EmbeddingSpec, GatherSpec, IndexSelectSpec, Layout, NormKind,
     NormSpec, PadMode, PadSpec, ReadGuard, ReduceOp, ReduceSpec, Result, RopeSpec, ScatterAddSpec,
-    SdpaSpec, Shape, Shared, SoftmaxKind, SoftmaxSpec, StftSpec, Tensor, Trackable, TypedTensor,
-    UnaryOp, error::invalid,
+    SdpaMask, SdpaSpec, Shape, Shared, SoftmaxKind, SoftmaxSpec, StftSpec, Tensor, Trackable,
+    TypedTensor, UnaryOp, error::invalid,
 };
 use std::sync::{
     Arc,
@@ -90,7 +90,7 @@ pub(crate) enum Kind {
     Alias(usize),
     Compute {
         operation: Operation,
-        inputs: [Option<usize>; 3],
+        inputs: [Option<usize>; 4],
     },
 }
 pub(crate) struct Definition {
@@ -288,12 +288,26 @@ impl Builder {
         shape: &[usize],
         dtype: DType,
     ) -> Result<Value> {
-        self.compute3(operation, [inputs[0], inputs[1], None], shape, dtype)
+        self.compute4(operation, [inputs[0], inputs[1], None, None], shape, dtype)
     }
     fn compute3(
         &mut self,
         operation: Operation,
         inputs: [Option<usize>; 3],
+        shape: &[usize],
+        dtype: DType,
+    ) -> Result<Value> {
+        self.compute4(
+            operation,
+            [inputs[0], inputs[1], inputs[2], None],
+            shape,
+            dtype,
+        )
+    }
+    fn compute4(
+        &mut self,
+        operation: Operation,
+        inputs: [Option<usize>; 4],
         shape: &[usize],
         dtype: DType,
     ) -> Result<Value> {
@@ -306,6 +320,8 @@ impl Builder {
                 | Operation::IndexSelect(_)
                 | Operation::Gather(_)
                 | Operation::ScatterAdd(_)
+                | Operation::Rope(_)
+                | Operation::Sdpa(_)
         ) && inputs
             .iter()
             .flatten()
@@ -729,6 +745,210 @@ impl Builder {
             dtype,
         )
     }
+    #[allow(clippy::type_complexity)]
+    fn validate_sdpa_qkv(
+        &self,
+        query: Value,
+        key: Value,
+        value: Value,
+    ) -> Result<(
+        usize,
+        usize,
+        usize,
+        DType,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+    )> {
+        let iq = self.index(query)?;
+        let ik = self.index(key)?;
+        let iv = self.index(value)?;
+        let dtype = self.same_dtype(iq, ik, "sdpa")?;
+        self.same_dtype(iq, iv, "sdpa")?;
+        if !dtype.is_float() {
+            return Err(invalid("training sdpa requires floating-point Q/K/V"));
+        }
+        let &[bq, hq, tq, dq] = self.values[iq].layout.shape().dims() else {
+            return Err(invalid(
+                "training sdpa query must be rank four [B, H, Tq, D]",
+            ));
+        };
+        let &[bk, hk, tk, dk] = self.values[ik].layout.shape().dims() else {
+            return Err(invalid(
+                "training sdpa key must be rank four [B, H_kv, Tk, D]",
+            ));
+        };
+        let &[bv, hv, tv, dv] = self.values[iv].layout.shape().dims() else {
+            return Err(invalid(
+                "training sdpa value must be rank four [B, H_kv, Tk, D]",
+            ));
+        };
+        if bq != bk || bq != bv || hk != hv || tk != tv || dq != dk || dq != dv {
+            return Err(invalid("training sdpa Q/K/V shapes are incompatible"));
+        }
+        Ok((iq, ik, iv, dtype, bq, hq, hk, tq, tk, dq))
+    }
+    /// Block-skipping sliding-window Scaled Dot-Product Attention (`i - left <= j <= i + right`).
+    pub fn sdpa_window(
+        &mut self,
+        query: Value,
+        key: Value,
+        value: Value,
+        scale: Option<f32>,
+        left: usize,
+        right: Option<usize>,
+    ) -> Result<Value> {
+        let (iq, ik, iv, dtype, bq, hq, hk, tq, tk, dq) =
+            self.validate_sdpa_qkv(query, key, value)?;
+        let spec = SdpaSpec::new_masked(
+            bq,
+            hq,
+            hk,
+            tq,
+            tk,
+            dq,
+            scale,
+            SdpaMask::SlidingWindow { left, right },
+        )?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute3(
+            Operation::Sdpa(spec),
+            [Some(iq), Some(ik), Some(iv)],
+            &shape,
+            dtype,
+        )
+    }
+    /// Block-skipping streaming chunk Scaled Dot-Product Attention.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sdpa_chunk(
+        &mut self,
+        query: Value,
+        key: Value,
+        value: Value,
+        scale: Option<f32>,
+        chunk_size: usize,
+        left_chunks: usize,
+        causal_in_chunk: bool,
+    ) -> Result<Value> {
+        let (iq, ik, iv, dtype, bq, hq, hk, tq, tk, dq) =
+            self.validate_sdpa_qkv(query, key, value)?;
+        let spec = SdpaSpec::new_masked(
+            bq,
+            hq,
+            hk,
+            tq,
+            tk,
+            dq,
+            scale,
+            SdpaMask::StreamingChunk {
+                chunk_size,
+                left_chunks,
+                causal_in_chunk,
+            },
+        )?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute3(
+            Operation::Sdpa(spec),
+            [Some(iq), Some(ik), Some(iv)],
+            &shape,
+            dtype,
+        )
+    }
+    /// Block-skipping Sequence Packing SDPA driven by 1D `cu_seqlens` (`U32`/`I64`, length `max_segments + 1`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn sdpa_packed(
+        &mut self,
+        query: Value,
+        key: Value,
+        value: Value,
+        cu_seqlens: Value,
+        scale: Option<f32>,
+        is_causal: bool,
+        window_left: Option<usize>,
+    ) -> Result<Value> {
+        let (iq, ik, iv, dtype, bq, hq, hk, tq, tk, dq) =
+            self.validate_sdpa_qkv(query, key, value)?;
+        let icu = self.index(cu_seqlens)?;
+        if !matches!(self.values[icu].dtype, DType::U32 | DType::I64) {
+            return Err(invalid("sdpa_packed cu_seqlens must have U32 or I64 dtype"));
+        }
+        let dims = self.values[icu].layout.shape().dims();
+        if dims.len() != 1 || dims[0] < 2 {
+            return Err(invalid(
+                "sdpa_packed cu_seqlens must be rank-1 [max_segments + 1] with length >= 2",
+            ));
+        }
+        let spec = SdpaSpec::new_masked(
+            bq,
+            hq,
+            hk,
+            tq,
+            tk,
+            dq,
+            scale,
+            SdpaMask::PackedCuSeqlens {
+                max_segments: dims[0] - 1,
+                is_causal,
+                window_left,
+            },
+        )?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute4(
+            Operation::Sdpa(spec),
+            [Some(iq), Some(ik), Some(iv), Some(icu)],
+            &shape,
+            dtype,
+        )
+    }
+    /// Arbitrary masked SDPA accepting a 2D `[Tq, Tk]` or broadcastable 4D `[1|B, 1|H, Tq, Tk]`
+    /// `Bool` mask (`mask_input`) or floating-point (`F32`/`Bf16`/`F16`) additive bias tensor.
+    pub fn sdpa_masked(
+        &mut self,
+        query: Value,
+        key: Value,
+        value: Value,
+        attn_mask: Value,
+        scale: Option<f32>,
+    ) -> Result<Value> {
+        let (iq, ik, iv, dtype, bq, hq, hk, tq, tk, dq) =
+            self.validate_sdpa_qkv(query, key, value)?;
+        let im = self.index(attn_mask)?;
+        let (mask_batch, mask_heads) = crate::sdpa_masked::infer_mask_batch_heads(
+            self.values[im].layout.shape(),
+            bq,
+            hq,
+            tq,
+            tk,
+        )?;
+        let m_dtype = self.values[im].dtype;
+        let mask = if m_dtype == DType::Bool {
+            SdpaMask::BoolMask {
+                mask_batch,
+                mask_heads,
+            }
+        } else if m_dtype.is_float() {
+            SdpaMask::AdditiveBias {
+                mask_batch,
+                mask_heads,
+                bias_dtype: m_dtype,
+            }
+        } else {
+            return Err(invalid(
+                "sdpa_masked attn_mask must have Bool, F32, Bf16, or F16 dtype",
+            ));
+        };
+        let spec = SdpaSpec::new_masked(bq, hq, hk, tq, tk, dq, scale, mask)?;
+        let shape = spec.output_shape().dims().to_vec();
+        self.compute4(
+            Operation::Sdpa(spec),
+            [Some(iq), Some(ik), Some(iv), Some(im)],
+            &shape,
+            dtype,
+        )
+    }
     /// Differentiable 4D Rotary Positional Embedding (`RoPE`, half-split layout).
     pub fn rope(
         &mut self,
@@ -740,6 +960,9 @@ impl Builder {
     ) -> Result<Value> {
         let a = self.index(input)?;
         let dtype = self.values[a].dtype;
+        if !dtype.is_float() {
+            return Err(invalid("training rope requires floating-point input"));
+        }
         let spec = RopeSpec::new(
             self.values[a].layout.shape(),
             seq_axis,
@@ -749,6 +972,77 @@ impl Builder {
         )?;
         let shape = spec.shape().dims().to_vec();
         self.compute(Operation::Rope(spec), [Some(a), None], &shape, dtype)
+    }
+    /// Differentiable 4D `RoPE` with explicit layout (`HalfSplit`/`Interleaved`), NTK/YaRN scaling,
+    /// optional packed `cu_seqlens` (`U32`/`I64`, per-segment position reset), and optional dynamic
+    /// device/host scalar `pos_offset` (`U32`/`I64`, shape `[1]` or `[]`).
+    pub fn rope_with_spec(
+        &mut self,
+        input: Value,
+        spec: RopeSpec,
+        cu_seqlens: Option<Value>,
+        pos_offset: Option<Value>,
+    ) -> Result<Value> {
+        let a = self.index(input)?;
+        let dtype = self.values[a].dtype;
+        if !dtype.is_float() {
+            return Err(invalid("training rope requires floating-point input"));
+        }
+        if self.values[a].layout.shape() != spec.shape() {
+            return Err(invalid("training rope input shape differs from RopeSpec"));
+        }
+        let cu_idx = match cu_seqlens {
+            Some(v) => {
+                let i = self.index(v)?;
+                if !matches!(self.values[i].dtype, DType::I64 | DType::U32) {
+                    return Err(invalid("rope cu_seqlens must have I64 or U32 dtype"));
+                }
+                let dims = self.values[i].layout.shape().dims();
+                if dims.len() != 1 || dims[0] < 2 {
+                    return Err(invalid(
+                        "rope cu_seqlens must be rank-1 [max_segments + 1] with length >= 2",
+                    ));
+                }
+                if let Some(max_s) = spec.max_segments() {
+                    if dims[0] != max_s + 1 {
+                        return Err(invalid(
+                            "rope cu_seqlens length must equal spec.max_segments() + 1",
+                        ));
+                    }
+                }
+                Some(i)
+            }
+            None => {
+                if spec.max_segments().is_some() {
+                    return Err(invalid(
+                        "rope spec declares packed segments but cu_seqlens was not supplied",
+                    ));
+                }
+                None
+            }
+        };
+        let off_idx = match pos_offset {
+            Some(v) => {
+                let i = self.index(v)?;
+                if !matches!(self.values[i].dtype, DType::I64 | DType::U32) {
+                    return Err(invalid("rope pos_offset must have I64 or U32 dtype"));
+                }
+                if self.values[i].layout.shape().len() != 1 {
+                    return Err(invalid(
+                        "rope pos_offset must have exactly 1 element (shape [] or [1])",
+                    ));
+                }
+                Some(i)
+            }
+            None => None,
+        };
+        let shape = spec.shape().dims().to_vec();
+        self.compute3(
+            Operation::Rope(spec),
+            [Some(a), cu_idx, off_idx],
+            &shape,
+            dtype,
+        )
     }
     /// Differentiable 1D transposed convolution (`X: [N,C_in,L]`, `W: [C_in,C_out/g,K]`).
     #[allow(clippy::too_many_arguments)]

@@ -61,6 +61,7 @@ pub(crate) enum Forward {
     Matmul(Box<cuda::MatmulPlan>),
     Bmm(Box<cuda::BatchedMatmulPlan>),
     Sdpa(Box<cuda::SdpaPlan>),
+    MaskedSdpa(Box<cuda::MaskedSdpaPlan>),
     Conv1d(Box<cuda::Conv1dPlan>),
     Conv2d(Box<cuda::Conv2dPlan>),
     ConvTranspose1d(Box<cuda::ConvTranspose1dPlan>),
@@ -82,6 +83,7 @@ pub(crate) enum Backward {
     Matmul(Box<cuda::MatmulBackward>),
     Bmm(Box<cuda::BatchedMatmulBackward>),
     Sdpa(Box<cuda::SdpaBackward>),
+    MaskedSdpa(Box<cuda::MaskedSdpaBackward>),
     Conv1d(Box<cuda::Conv1dBackward>),
     Conv2d(Box<cuda::Conv2dBackward>),
     ConvTranspose1d(Box<cuda::ConvTranspose1dBackward>),
@@ -170,7 +172,7 @@ impl Backend for Gpu {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         output: (&Layout, DType),
     ) -> Result<Forward> {
         require_f32_dtype(output.1)?;
@@ -208,14 +210,28 @@ impl Backend for Gpu {
                 b.unwrap(),
                 output,
             )?)),
-            Operation::Sdpa(spec) => Forward::Sdpa(Box::new(cuda::SdpaPlan::new(
-                &self.0,
-                *spec,
-                a,
-                b.unwrap(),
-                c.unwrap(),
-                output,
-            )?)),
+            Operation::Sdpa(spec) => {
+                if spec.is_standard_mask() {
+                    Forward::Sdpa(Box::new(cuda::SdpaPlan::new(
+                        &self.0,
+                        *spec,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        output,
+                    )?))
+                } else {
+                    Forward::MaskedSdpa(Box::new(cuda::MaskedSdpaPlan::new(
+                        &self.0,
+                        DType::F32,
+                        *spec,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        output,
+                    )?))
+                }
+            }
             Operation::Conv1d(spec) => Forward::Conv1d(Box::new(cuda::Conv1dPlan::new(
                 &self.0,
                 *spec,
@@ -292,7 +308,7 @@ impl Backend for Gpu {
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         upstream: (&Layout, DType),
         output: (&Layout, DType),
     ) -> Result<Backward> {
@@ -348,18 +364,33 @@ impl Backend for Gpu {
                 let sdpa_op = match operand {
                     0 => SdpaOperand::Query,
                     1 => SdpaOperand::Key,
-                    _ => SdpaOperand::Value,
+                    2 => SdpaOperand::Value,
+                    _ => SdpaOperand::Bias,
                 };
-                Backward::Sdpa(Box::new(cuda::SdpaBackward::new(
-                    &self.0,
-                    sdpa_op,
-                    *spec,
-                    a,
-                    b.unwrap(),
-                    c.unwrap(),
-                    upstream,
-                    output,
-                )?))
+                if spec.is_standard_mask() {
+                    Backward::Sdpa(Box::new(cuda::SdpaBackward::new(
+                        &self.0,
+                        sdpa_op,
+                        *spec,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        upstream,
+                        output,
+                    )?))
+                } else {
+                    Backward::MaskedSdpa(Box::new(cuda::MaskedSdpaBackward::new(
+                        &self.0,
+                        DType::F32,
+                        sdpa_op,
+                        *spec,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        upstream,
+                        output,
+                    )?))
+                }
             }
             Operation::Conv1d(spec) => Backward::Conv1d(Box::new(cuda::Conv1dBackward::new(
                 &self.0,
@@ -461,26 +492,28 @@ impl Backend for Gpu {
             }
         })
     }
-    fn dependencies(plan: &Backward) -> [bool; 3] {
-        let pad = |d: [bool; 2]| [d[0], d[1], false];
+    fn dependencies(plan: &Backward) -> [bool; 4] {
+        let pad2 = |d: [bool; 2]| [d[0], d[1], false, false];
+        let pad3 = |d: [bool; 3]| [d[0], d[1], d[2], false];
         match plan {
-            Backward::Unary(p) => [p.input_required(), false, false],
-            Backward::Binary(p) => pad(p.input_dependencies()),
-            Backward::Reduce(p) => [p.input_required(), false, false],
-            Backward::Stft(_) | Backward::CenteredStft(_) | Backward::Istft(_) => [false; 3],
-            Backward::Matmul(p) => pad(p.input_dependencies()),
-            Backward::Bmm(p) => pad(p.input_dependencies()),
-            Backward::Sdpa(p) => p.input_dependencies(),
-            Backward::Conv1d(p) => pad(p.input_dependencies()),
-            Backward::Conv2d(p) => pad(p.input_dependencies()),
-            Backward::ConvTranspose1d(p) => pad(p.input_dependencies()),
-            Backward::ConvTranspose2d(p) => pad(p.input_dependencies()),
-            Backward::Norm(p) => [p.input_required(), false, false],
-            Backward::Softmax(p) => [p.input_required(), false, false],
-            Backward::Rope(p) => [p.input_required(), false, false],
-            Backward::Pad(p) => [p.input_required(), false, false],
-            Backward::Cat(p) => pad(p.input_dependencies()),
-            Backward::Cast(p) => [p.input_required(), false, false],
+            Backward::Unary(p) => [p.input_required(), false, false, false],
+            Backward::Binary(p) => pad2(p.input_dependencies()),
+            Backward::Reduce(p) => [p.input_required(), false, false, false],
+            Backward::Stft(_) | Backward::CenteredStft(_) | Backward::Istft(_) => [false; 4],
+            Backward::Matmul(p) => pad2(p.input_dependencies()),
+            Backward::Bmm(p) => pad2(p.input_dependencies()),
+            Backward::Sdpa(p) => pad3(p.input_dependencies()),
+            Backward::MaskedSdpa(p) => p.input_dependencies(),
+            Backward::Conv1d(p) => pad2(p.input_dependencies()),
+            Backward::Conv2d(p) => pad2(p.input_dependencies()),
+            Backward::ConvTranspose1d(p) => pad2(p.input_dependencies()),
+            Backward::ConvTranspose2d(p) => pad2(p.input_dependencies()),
+            Backward::Norm(p) => [p.input_required(), false, false, false],
+            Backward::Softmax(p) => [p.input_required(), false, false, false],
+            Backward::Rope(p) => [p.input_required(), false, false, false],
+            Backward::Pad(p) => [p.input_required(), false, false, false],
+            Backward::Cat(p) => pad2(p.input_dependencies()),
+            Backward::Cast(p) => [p.input_required(), false, false, false],
         }
     }
     fn forward_memory(plan: &Forward) -> PlanMemory {
@@ -503,6 +536,11 @@ impl Backend for Gpu {
                 p.shared_memory_bytes_per_block(),
             ),
             Forward::Sdpa(p) => memory(
+                p.workspace_bytes(),
+                p.host_metadata_bytes(),
+                p.shared_memory_bytes_per_block(),
+            ),
+            Forward::MaskedSdpa(p) => memory(
                 p.workspace_bytes(),
                 p.host_metadata_bytes(),
                 p.shared_memory_bytes_per_block(),
@@ -602,6 +640,11 @@ impl Backend for Gpu {
                 p.host_metadata_bytes(),
                 p.shared_memory_bytes_per_block(),
             ),
+            Backward::MaskedSdpa(p) => memory(
+                p.workspace_bytes(),
+                p.host_metadata_bytes(),
+                p.shared_memory_bytes_per_block(),
+            ),
             Backward::Conv1d(p) => memory(
                 p.workspace_bytes(),
                 p.host_metadata_bytes(),
@@ -687,7 +730,7 @@ impl Backend for Gpu {
     fn forward(
         &self,
         plan: &mut Forward,
-        inputs: [Option<Read<'_, DeviceTensor>>; 3],
+        inputs: [Option<Read<'_, DeviceTensor>>; 4],
         output: Write<'_, DeviceTensor>,
     ) -> Result<()> {
         let a = inputs[0].map(|(t, l)| t.view(l)).transpose()?;
@@ -704,6 +747,13 @@ impl Backend for Gpu {
                 a.as_ref().unwrap(),
                 b.as_ref().unwrap(),
                 c.as_ref().unwrap(),
+                &mut out,
+            ),
+            Forward::MaskedSdpa(p) => p.run_f32_tape(
+                a.as_ref().unwrap(),
+                b.as_ref().unwrap(),
+                c.as_ref().unwrap(),
+                inputs[3].map(|(t, _)| t),
                 &mut out,
             ),
             Forward::Conv1d(p) => p.run(a.as_ref().unwrap(), b.as_ref().unwrap(), &mut out),
@@ -732,7 +782,7 @@ impl Backend for Gpu {
     fn backward(
         &self,
         plan: &mut Backward,
-        inputs: [Option<Read<'_, DeviceTensor>>; 3],
+        inputs: [Option<Read<'_, DeviceTensor>>; 4],
         upstream: Read<'_, DeviceTensor>,
         output: Write<'_, DeviceTensor>,
         mode: GradientMode,
@@ -749,6 +799,15 @@ impl Backend for Gpu {
             Backward::Matmul(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::Bmm(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::Sdpa(p) => p.run(a.as_ref(), b.as_ref(), c.as_ref(), &dy, &mut out, mode),
+            Backward::MaskedSdpa(p) => p.run_f32_tape(
+                a.as_ref(),
+                b.as_ref(),
+                c.as_ref(),
+                inputs[3].map(|(t, _)| t),
+                &dy,
+                &mut out,
+                mode,
+            ),
             Backward::Conv1d(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::Conv2d(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::ConvTranspose1d(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),

@@ -1,9 +1,32 @@
-use super::{Cuda, DeviceIndexTensor, DeviceTensor, DeviceView, DeviceViewMut, check, nonnull};
+use super::{
+    Cuda, DeviceIndexTensor, DeviceStepControlBlock, DeviceTensor, DeviceTypedTensor,
+    DeviceTypedView, DeviceTypedViewMut, DeviceView, DeviceViewMut, check, nonnull,
+};
 use crate::{
-    CrossEntropySpec, DropoutSpec, EmbeddingSpec, GradientMode, Layout, Result, RopeSpec,
-    error::invalid, rope::RopeView4,
+    CrossEntropySpec, DType, DropoutSpec, EmbeddingSpec, GradientMode, Layout, Result, RopeLayout,
+    RopeSpec, StepControlBlock, error::invalid, rope::RopeView4,
 };
 use std::{ffi::c_void, ptr::NonNull};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NativeTypedRopeDims {
+    dims: [u64; 4],
+    in_strides: [i64; 4],
+    out_strides: [i64; 4],
+    in_offset: i64,
+    out_offset: i64,
+    seq_axis: i32,
+    rotary_dim: i32,
+    dtype: i32,
+    layout: i32,
+    max_segments: i32,
+    pos_offset_base: i32,
+    mscale: f32,
+    inner_contig: i32,
+}
+
+const _: () = assert!(size_of::<NativeTypedRopeDims>() == 144);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,6 +83,29 @@ unsafe extern "C" {
         accumulate: i32,
     ) -> i32;
     fn fa_cuda_rope_destroy(plan: *mut c_void);
+    fn fa_cuda_typed_rope_create(
+        ctx: *mut c_void,
+        dims: NativeTypedRopeDims,
+        cos_host: *const f32,
+        sin_host: *const f32,
+        inv_freq_host: *const f64,
+        workspace: *mut usize,
+        shared: *mut usize,
+        out: *mut *mut c_void,
+    ) -> i32;
+    fn fa_cuda_typed_rope_run(
+        plan: *mut c_void,
+        input: *const c_void,
+        cu_seqlens_opt: *const c_void,
+        cu_is_i64: i32,
+        pos_offset_opt: *const c_void,
+        off_is_i64: i32,
+        ctrl_opt: *const StepControlBlock,
+        output: *mut c_void,
+        inverse: i32,
+        accumulate: i32,
+    ) -> i32;
+    fn fa_cuda_typed_rope_destroy(plan: *mut c_void);
     fn fa_cuda_cross_entropy_fwd_f32(
         ctx: *mut c_void,
         num_rows: u64,
@@ -207,8 +253,69 @@ impl EmbeddingBackward {
 struct RopeCore {
     cuda: Cuda,
     ptr: NonNull<c_void>,
+    use_typed: bool,
     workspace: usize,
     shared: usize,
+}
+
+fn rope_dtype_code(dtype: DType) -> Result<i32> {
+    match dtype {
+        DType::F32 => Ok(0),
+        DType::Bf16 => Ok(1),
+        DType::F16 => Ok(2),
+        _ => Err(invalid("CUDA TypedRoPE requires F32, Bf16, or F16")),
+    }
+}
+
+fn resolve_cu_device_ptr(
+    cuda: &Cuda,
+    max_segments: Option<usize>,
+    cu: Option<&DeviceTypedTensor>,
+) -> Result<(*const c_void, i32)> {
+    match (max_segments, cu) {
+        (Some(max_segs), Some(t)) => {
+            cuda.owns_typed(t)?;
+            if t.shape().dims() != [max_segs + 1] {
+                return Err(invalid(
+                    "CUDA RoPE cu_seqlens shape must equal [max_segments + 1]",
+                ));
+            }
+            match t {
+                DeviceTypedTensor::U32(u) => Ok((u.read().cast(), 0)),
+                DeviceTypedTensor::I64(i) => Ok((i.read().cast(), 1)),
+                _ => Err(invalid("CUDA RoPE cu_seqlens must have DType::U32 or I64")),
+            }
+        }
+        (Some(_), None) => Err(invalid(
+            "packed CUDA RoPE requires a cu_seqlens device tensor",
+        )),
+        (None, Some(_)) => Err(invalid(
+            "unpacked CUDA RoPE does not accept a cu_seqlens tensor",
+        )),
+        (None, None) => Ok((std::ptr::null(), 0)),
+    }
+}
+
+fn resolve_pos_offset_device_ptr(
+    cuda: &Cuda,
+    pos_offset: Option<&DeviceTypedTensor>,
+) -> Result<(*const c_void, i32)> {
+    let Some(t) = pos_offset else {
+        return Ok((std::ptr::null(), 0));
+    };
+    cuda.owns_typed(t)?;
+    if t.shape().len() != 1 {
+        return Err(invalid(
+            "CUDA RoPE pos_offset tensor must contain exactly 1 element",
+        ));
+    }
+    match t {
+        DeviceTypedTensor::U32(u) => Ok((u.read().cast(), 0)),
+        DeviceTypedTensor::I64(i) => Ok((i.read().cast(), 1)),
+        _ => Err(invalid(
+            "CUDA RoPE pos_offset must have DType::U32 or DType::I64",
+        )),
+    }
 }
 
 impl RopeCore {
@@ -216,6 +323,57 @@ impl RopeCore {
         let iv = RopeView4::new(inp, spec.shape(), false)?;
         let ov = RopeView4::new(out, spec.shape(), true)?;
         let d = spec.shape().dims();
+        let (cos, sin) = spec.build_tables();
+        let mut ptr = std::ptr::null_mut();
+        let (mut workspace, mut shared) = (0, 0);
+        if spec.layout() == RopeLayout::Interleaved {
+            let inv_freq = spec.inv_freq_f64();
+            let dims = NativeTypedRopeDims {
+                dims: [d[0] as u64, d[1] as u64, d[2] as u64, d[3] as u64],
+                in_strides: [
+                    iv.strides[0] as i64,
+                    iv.strides[1] as i64,
+                    iv.strides[2] as i64,
+                    iv.strides[3] as i64,
+                ],
+                out_strides: [
+                    ov.strides[0] as i64,
+                    ov.strides[1] as i64,
+                    ov.strides[2] as i64,
+                    ov.strides[3] as i64,
+                ],
+                in_offset: iv.offset as i64,
+                out_offset: ov.offset as i64,
+                seq_axis: spec.seq_axis() as i32,
+                rotary_dim: spec.rotary_dim() as i32,
+                dtype: 0,
+                layout: 1,
+                max_segments: spec.max_segments().unwrap_or(0) as i32,
+                pos_offset_base: spec.position_offset() as i32,
+                mscale: spec.mscale(),
+                inner_contig: i32::from(iv.strides[3] == 1 && ov.strides[3] == 1),
+            };
+            // SAFETY: validated geometry; native copies tables synchronously before return.
+            check(unsafe {
+                fa_cuda_typed_rope_create(
+                    cuda.session.ptr(),
+                    dims,
+                    cos.as_ptr(),
+                    sin.as_ptr(),
+                    inv_freq.as_ptr(),
+                    &mut workspace,
+                    &mut shared,
+                    &mut ptr,
+                )
+            })?;
+            return Ok(Self {
+                cuda: cuda.clone(),
+                ptr: nonnull(ptr)?,
+                use_typed: true,
+                workspace,
+                shared,
+            });
+        }
         let dims = NativeRopeDims {
             dims: [d[0] as u64, d[1] as u64, d[2] as u64, d[3] as u64],
             in_strides: [
@@ -237,9 +395,6 @@ impl RopeCore {
             contiguous_same: i32::from(inp.is_contiguous() && out.is_contiguous()),
             reserved: 0,
         };
-        let (cos, sin) = spec.build_tables();
-        let mut ptr = std::ptr::null_mut();
-        let (mut workspace, mut shared) = (0, 0);
         // SAFETY: validated geometry; native copies cos/sin tables synchronously before return.
         check(unsafe {
             fa_cuda_rope_create(
@@ -255,6 +410,7 @@ impl RopeCore {
         Ok(Self {
             cuda: cuda.clone(),
             ptr: nonnull(ptr)?,
+            use_typed: false,
             workspace,
             shared,
         })
@@ -264,7 +420,13 @@ impl RopeCore {
 impl Drop for RopeCore {
     fn drop(&mut self) {
         // SAFETY: sole plan owner retains live CUDA session; native syncs before free.
-        unsafe { fa_cuda_rope_destroy(self.ptr.as_ptr()) }
+        unsafe {
+            if self.use_typed {
+                fa_cuda_typed_rope_destroy(self.ptr.as_ptr());
+            } else {
+                fa_cuda_rope_destroy(self.ptr.as_ptr());
+            }
+        }
     }
 }
 
@@ -306,13 +468,28 @@ impl RopePlan {
         }
         // SAFETY: validated session, shapes, layouts, and exclusive injective output.
         check(unsafe {
-            fa_cuda_rope_run(
-                self.core.ptr.as_ptr(),
-                input.tensor.read(),
-                output.tensor.write(),
-                0,
-                0,
-            )
+            if self.core.use_typed {
+                fa_cuda_typed_rope_run(
+                    self.core.ptr.as_ptr(),
+                    input.tensor.read().cast(),
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    output.tensor.write().cast(),
+                    0,
+                    0,
+                )
+            } else {
+                fa_cuda_rope_run(
+                    self.core.ptr.as_ptr(),
+                    input.tensor.read(),
+                    output.tensor.write(),
+                    0,
+                    0,
+                )
+            }
         })
     }
 }
@@ -341,6 +518,14 @@ impl RopeBackward {
     pub fn input_required(&self) -> bool {
         false
     }
+    pub fn input_dependencies(&self) -> [bool; 4] {
+        [
+            false,
+            self.spec.max_segments().is_some(),
+            self.spec.has_dynamic_pos_offset(),
+            false,
+        ]
+    }
     pub fn workspace_bytes(&self) -> usize {
         self.core.workspace
     }
@@ -365,10 +550,302 @@ impl RopeBackward {
         }
         // SAFETY: validated session, layouts, and exclusive output.
         check(unsafe {
-            fa_cuda_rope_run(
+            if self.core.use_typed {
+                fa_cuda_typed_rope_run(
+                    self.core.ptr.as_ptr(),
+                    upstream.tensor.read().cast(),
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    output.tensor.write().cast(),
+                    1,
+                    i32::from(mode == GradientMode::Accumulate),
+                )
+            } else {
+                fa_cuda_rope_run(
+                    self.core.ptr.as_ptr(),
+                    upstream.tensor.read(),
+                    output.tensor.write(),
+                    1,
+                    i32::from(mode == GradientMode::Accumulate),
+                )
+            }
+        })
+    }
+}
+
+struct TypedRopeCore {
+    cuda: Cuda,
+    dtype: DType,
+    ptr: NonNull<c_void>,
+    workspace: usize,
+    shared: usize,
+}
+
+impl TypedRopeCore {
+    fn new(cuda: &Cuda, dtype: DType, spec: &RopeSpec, inp: &Layout, out: &Layout) -> Result<Self> {
+        let dtype_code = rope_dtype_code(dtype)?;
+        let iv = RopeView4::new(inp, spec.shape(), false)?;
+        let ov = RopeView4::new(out, spec.shape(), true)?;
+        let d = spec.shape().dims();
+        let (cos, sin) = spec.build_tables();
+        let inv_freq = spec.inv_freq_f64();
+        let dims = NativeTypedRopeDims {
+            dims: [d[0] as u64, d[1] as u64, d[2] as u64, d[3] as u64],
+            in_strides: [
+                iv.strides[0] as i64,
+                iv.strides[1] as i64,
+                iv.strides[2] as i64,
+                iv.strides[3] as i64,
+            ],
+            out_strides: [
+                ov.strides[0] as i64,
+                ov.strides[1] as i64,
+                ov.strides[2] as i64,
+                ov.strides[3] as i64,
+            ],
+            in_offset: iv.offset as i64,
+            out_offset: ov.offset as i64,
+            seq_axis: spec.seq_axis() as i32,
+            rotary_dim: spec.rotary_dim() as i32,
+            dtype: dtype_code,
+            layout: match spec.layout() {
+                RopeLayout::HalfSplit => 0,
+                RopeLayout::Interleaved => 1,
+            },
+            max_segments: spec.max_segments().unwrap_or(0) as i32,
+            pos_offset_base: spec.position_offset() as i32,
+            mscale: spec.mscale(),
+            inner_contig: i32::from(iv.strides[3] == 1 && ov.strides[3] == 1),
+        };
+        let mut ptr = std::ptr::null_mut();
+        let (mut workspace, mut shared) = (0, 0);
+        // SAFETY: validated geometry; native copies tables synchronously before return.
+        check(unsafe {
+            fa_cuda_typed_rope_create(
+                cuda.session.ptr(),
+                dims,
+                cos.as_ptr(),
+                sin.as_ptr(),
+                inv_freq.as_ptr(),
+                &mut workspace,
+                &mut shared,
+                &mut ptr,
+            )
+        })?;
+        Ok(Self {
+            cuda: cuda.clone(),
+            dtype,
+            ptr: nonnull(ptr)?,
+            workspace,
+            shared,
+        })
+    }
+}
+
+impl Drop for TypedRopeCore {
+    fn drop(&mut self) {
+        // SAFETY: sole plan owner retains live CUDA session; native syncs before free.
+        unsafe { fa_cuda_typed_rope_destroy(self.ptr.as_ptr()) }
+    }
+}
+
+/// Prepared typed (`F32`/`Bf16`/`F16`) CUDA `RoPE` forward plan supporting `HalfSplit` and
+/// `Interleaved` layouts, `Linear`/`NtkAware`/`Yarn` scaling, packed `cu_seqlens`, device
+/// `pos_offset`, and CUDA-Graph-safe `DeviceStepControlBlock`.
+pub struct TypedRopePlan {
+    spec: RopeSpec,
+    input_layout: Layout,
+    output_layout: Layout,
+    core: TypedRopeCore,
+}
+
+impl TypedRopePlan {
+    pub fn new(
+        cuda: &Cuda,
+        dtype: DType,
+        spec: &RopeSpec,
+        input: &Layout,
+        output: &Layout,
+    ) -> Result<Self> {
+        let core = TypedRopeCore::new(cuda, dtype, spec, input, output)?;
+        Ok(Self {
+            spec: spec.clone(),
+            input_layout: input.clone(),
+            output_layout: output.clone(),
+            core,
+        })
+    }
+    pub fn spec(&self) -> &RopeSpec {
+        &self.spec
+    }
+    pub fn dtype(&self) -> DType {
+        self.core.dtype
+    }
+    pub fn workspace_bytes(&self) -> usize {
+        self.core.workspace
+    }
+    pub fn host_metadata_bytes(&self) -> usize {
+        self.spec.metadata_bytes()
+    }
+    pub fn shared_memory_bytes_per_block(&self) -> usize {
+        self.core.shared
+    }
+    pub fn run(
+        &self,
+        input: &DeviceTypedView<'_>,
+        cu_seqlens: Option<&DeviceTypedTensor>,
+        pos_offset: Option<&DeviceTypedTensor>,
+        output: &mut DeviceTypedViewMut<'_>,
+    ) -> Result<()> {
+        self.run_with_ctrl(input, cu_seqlens, pos_offset, None, output)
+    }
+    pub fn run_with_ctrl(
+        &self,
+        input: &DeviceTypedView<'_>,
+        cu_seqlens: Option<&DeviceTypedTensor>,
+        pos_offset: Option<&DeviceTypedTensor>,
+        ctrl: Option<&DeviceStepControlBlock>,
+        output: &mut DeviceTypedViewMut<'_>,
+    ) -> Result<()> {
+        input.check_owner(&self.core.cuda)?;
+        output.check_owner(&self.core.cuda)?;
+        if input.dtype() != self.core.dtype || output.dtype() != self.core.dtype {
+            return Err(invalid("CUDA TypedRopePlan dtype mismatch"));
+        }
+        if input.layout() != &self.input_layout || output.layout() != &self.output_layout {
+            return Err(invalid(
+                "CUDA TypedRopePlan layouts differ from prepared plan",
+            ));
+        }
+        let (cu_ptr, cu_i64) =
+            resolve_cu_device_ptr(&self.core.cuda, self.spec.max_segments(), cu_seqlens)?;
+        let (off_ptr, off_i64) = resolve_pos_offset_device_ptr(&self.core.cuda, pos_offset)?;
+        let ctrl_ptr = if let Some(c) = ctrl {
+            self.core.cuda.owns_step_ctrl(c)?;
+            c.device_ptr()
+        } else {
+            std::ptr::null()
+        };
+        // SAFETY: validated ownership, dtypes, shapes, layouts, and exclusive injective output.
+        check(unsafe {
+            fa_cuda_typed_rope_run(
                 self.core.ptr.as_ptr(),
-                upstream.tensor.read(),
-                output.tensor.write(),
+                input.raw_read(),
+                cu_ptr,
+                cu_i64,
+                off_ptr,
+                off_i64,
+                ctrl_ptr,
+                output.raw_write(),
+                0,
+                0,
+            )
+        })
+    }
+}
+
+/// Prepared typed (`F32`/`Bf16`/`F16`) CUDA `RoPE` local VJP (`input_required() == false`).
+pub struct TypedRopeBackward {
+    spec: RopeSpec,
+    upstream_layout: Layout,
+    output_layout: Layout,
+    core: TypedRopeCore,
+}
+
+impl TypedRopeBackward {
+    pub fn new(
+        cuda: &Cuda,
+        dtype: DType,
+        spec: &RopeSpec,
+        upstream: &Layout,
+        output: &Layout,
+    ) -> Result<Self> {
+        let core = TypedRopeCore::new(cuda, dtype, spec, upstream, output)?;
+        Ok(Self {
+            spec: spec.clone(),
+            upstream_layout: upstream.clone(),
+            output_layout: output.clone(),
+            core,
+        })
+    }
+    pub fn spec(&self) -> &RopeSpec {
+        &self.spec
+    }
+    pub fn dtype(&self) -> DType {
+        self.core.dtype
+    }
+    pub fn input_required(&self) -> bool {
+        false
+    }
+    pub fn input_dependencies(&self) -> [bool; 4] {
+        [
+            false,
+            self.spec.max_segments().is_some(),
+            self.spec.has_dynamic_pos_offset(),
+            false,
+        ]
+    }
+    pub fn workspace_bytes(&self) -> usize {
+        self.core.workspace
+    }
+    pub fn host_metadata_bytes(&self) -> usize {
+        self.spec.metadata_bytes()
+    }
+    pub fn shared_memory_bytes_per_block(&self) -> usize {
+        self.core.shared
+    }
+    pub fn run(
+        &self,
+        upstream: &DeviceTypedView<'_>,
+        cu_seqlens: Option<&DeviceTypedTensor>,
+        pos_offset: Option<&DeviceTypedTensor>,
+        output: &mut DeviceTypedViewMut<'_>,
+        mode: GradientMode,
+    ) -> Result<()> {
+        self.run_with_ctrl(upstream, cu_seqlens, pos_offset, None, output, mode)
+    }
+    pub fn run_with_ctrl(
+        &self,
+        upstream: &DeviceTypedView<'_>,
+        cu_seqlens: Option<&DeviceTypedTensor>,
+        pos_offset: Option<&DeviceTypedTensor>,
+        ctrl: Option<&DeviceStepControlBlock>,
+        output: &mut DeviceTypedViewMut<'_>,
+        mode: GradientMode,
+    ) -> Result<()> {
+        upstream.check_owner(&self.core.cuda)?;
+        output.check_owner(&self.core.cuda)?;
+        if upstream.dtype() != self.core.dtype || output.dtype() != self.core.dtype {
+            return Err(invalid("CUDA TypedRopeBackward dtype mismatch"));
+        }
+        if upstream.layout() != &self.upstream_layout || output.layout() != &self.output_layout {
+            return Err(invalid(
+                "CUDA TypedRopeBackward layouts differ from prepared plan",
+            ));
+        }
+        let (cu_ptr, cu_i64) =
+            resolve_cu_device_ptr(&self.core.cuda, self.spec.max_segments(), cu_seqlens)?;
+        let (off_ptr, off_i64) = resolve_pos_offset_device_ptr(&self.core.cuda, pos_offset)?;
+        let ctrl_ptr = if let Some(c) = ctrl {
+            self.core.cuda.owns_step_ctrl(c)?;
+            c.device_ptr()
+        } else {
+            std::ptr::null()
+        };
+        // SAFETY: validated ownership, dtypes, shapes, layouts, and exclusive output.
+        check(unsafe {
+            fa_cuda_typed_rope_run(
+                self.core.ptr.as_ptr(),
+                upstream.raw_read(),
+                cu_ptr,
+                cu_i64,
+                off_ptr,
+                off_i64,
+                ctrl_ptr,
+                output.raw_write(),
                 1,
                 i32::from(mode == GradientMode::Accumulate),
             )

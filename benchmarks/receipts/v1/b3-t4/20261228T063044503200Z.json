@@ -1,0 +1,1152 @@
+{
+  "schema_version": 1,
+  "id": "b3-t4",
+  "run_id": "20261228T063044503200Z",
+  "measured_at": "2026-12-28T06:30:44.503200Z",
+  "status": "current",
+  "publishable": true,
+  "commit": "e82dbb8+worktree",
+  "protocol_id": "b3-v1",
+  "stratum": "NVIDIA T4",
+  "boundary": "Extended RoPE, block-sparse/packed/masked SDPA and single-CUDA-Graph dynamic-metadata tape step",
+  "source": "t4_b3_pass_raw.json",
+  "source_sha256": "35ab9da78f5df0d7e79f9e62fb3e491376ea1180354c2a20c80dd02e2f32293f",
+  "context": {
+    "suite": "B3 · Masked SDPA & RoPE",
+    "device_class": "cuda",
+    "torch_version": "2.14.1+cu130",
+    "blocks": 3,
+    "warmup": 10,
+    "iters": 30,
+    "source_retained": false,
+    "parity_passed": true,
+    "arch": "sm_75"
+  },
+  "metrics": {},
+  "cases": [
+    {
+      "id": "rope_halfsplit_yarn_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1167.36,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 1186.048,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 1188.032,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 229.951,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 1049088.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 5726.047992706299,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 1329.856038093567,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 5564.41593170166,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 1677.3120164871216,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "rope_interleaved_packed_fp16",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 141.312,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 142.336,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 142.688,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 237.449,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 2097664.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 3190.783977508545,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "fp16",
+          "latency": 482.56000876426697,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 3107.2959899902344,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "fp16",
+          "latency": 148.51200580596924,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "rope_interleaved_packed_f32",
+      "kind": "operator",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 275.552,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 278.368,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 287.04,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_gbps": {
+          "unit": "GB/s",
+          "value": 243.543,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 2097664.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 2775.8400440216064,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 511.7120146751404,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 2662.048101425171,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 288.1599962711334,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_sliding_window_fp16",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3429.184,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 3572.832,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 3578.912,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 4.27985,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 35127296.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 32047.103881835938,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "fp16",
+          "latency": 32241.85562133789,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 32090.110778808594,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "fp16",
+          "latency": 32109.249114990234,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "fp16",
+          "latency": 76624.4125366211,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "fp16",
+          "latency": 76580.86395263672,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_sliding_window_f32",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 12626.976,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 12709.76,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 13033.472,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.1623,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 35127296.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 144471.29821777344,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 140145.59936523438,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 143610.3057861328,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 140656.03637695312,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "f32",
+          "latency": 57242.01583862305,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "f32",
+          "latency": 57120.704650878906,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_streaming_chunk_fp16",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3377.6,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 3559.008,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 3559.424,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 6.46729,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 35127296.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 32843.265533447266,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "fp16",
+          "latency": 32856.73522949219,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 32820.48034667969,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "fp16",
+          "latency": 32829.44107055664,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "fp16",
+          "latency": 84333.50372314453,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "fp16",
+          "latency": 84192.29125976562,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_streaming_chunk_f32",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 12690.176,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 12897.056,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 12968.384,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.72133,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 35127296.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 145127.42614746094,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 146332.6416015625,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 141675.07934570312,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 145975.2960205078,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "f32",
+          "latency": 55600.28839111328,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "f32",
+          "latency": 55330.814361572266,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_packed_cu_seqlens_fp16",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 636.8,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 648.736,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 670.176,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 6.24444,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 8781824.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 8410.592079162598,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "fp16",
+          "latency": 8390.975952148438,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 8326.047897338867,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "fp16",
+          "latency": 8333.696365356445,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "fp16",
+          "latency": 25851.360321044922,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "fp16",
+          "latency": 25666.59164428711,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_packed_cu_seqlens_f32",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3284.544,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 3297.6,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 3313.472,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.21066,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 8781824.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 35549.34310913086,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 35588.096618652344,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 35661.441802978516,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 35604.4807434082,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "f32",
+          "latency": 15373.824119567871,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "f32",
+          "latency": 15226.240158081055,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_packed_padded_dense_baseline_fp16",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 1996.192,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 2201.632,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 2203.616,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 7.54524,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 524288.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "fp16",
+          "latency": 3053.6959171295166,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "fp16",
+          "latency": 3022.304058074951,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "fp16",
+          "latency": 2768.8961029052734,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "fp16",
+          "latency": 2826.688051223755,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_packed_padded_dense_baseline_f32",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 9164.992,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 9414.624,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 9433.184,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.6434,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 17563648.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 10588.000297546387,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 10821.663856506348,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 10412.128448486328,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 10465.408325195312,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_bool_mask_f32",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 8855.552,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 9316.544,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 9396.704,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 0.41091,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 17563648.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 38713.600158691406,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 38702.84652709961,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 37916.67175292969,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 38164.35241699219,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "f32",
+          "latency": 33501.216888427734,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "f32",
+          "latency": 33343.48678588867,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "sdpa_additive_bias_f32",
+      "kind": "sdpa",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 39758.881,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 40068.958,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 40124.416,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.51236,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 84672512.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 41779.20150756836,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 41930.46569824219,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 42311.67984008789,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 41447.425842285156,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "f32",
+          "latency": 130889.25170898438,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "f32",
+          "latency": 130809.86022949219,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    },
+    {
+      "id": "e2e_packed_rope_sdpa_step_f32",
+      "kind": "training",
+      "metrics": {
+        "fast_audio": {
+          "unit": "us",
+          "value": 3914.496,
+          "role": "outcome",
+          "publish": true
+        },
+        "fast_audio_p95": {
+          "unit": "us",
+          "value": 4034.656,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "fast_audio_p99": {
+          "unit": "us",
+          "value": 4036.608,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "throughput_tflops": {
+          "unit": "TFLOPS",
+          "value": 1.01583,
+          "role": "diagnostic",
+          "publish": false
+        },
+        "workspace_bytes": {
+          "unit": "bytes",
+          "value": 27526264.0,
+          "role": "diagnostic",
+          "publish": false
+        }
+      },
+      "comparisons": [
+        {
+          "framework": "PyTorch",
+          "mode": "eager",
+          "precision": "f32",
+          "latency": 38280.76934814453,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile",
+          "precision": "f32",
+          "latency": 36122.623443603516,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "cudagraph",
+          "precision": "f32",
+          "latency": 37904.38461303711,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "compile+cudagraph",
+          "precision": "f32",
+          "latency": 35818.302154541016,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention",
+          "precision": "f32",
+          "latency": 15917.0560836792,
+          "unit": "us",
+          "publish": true
+        },
+        {
+          "framework": "PyTorch",
+          "mode": "flex_attention+cudagraph",
+          "precision": "f32",
+          "latency": 15791.168212890625,
+          "unit": "us",
+          "publish": true
+        }
+      ]
+    }
+  ]
+}

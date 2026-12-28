@@ -29,8 +29,9 @@ pub use crate::optim::{CpuAdamW as AdamW, CpuGradScaler as GradScaler};
 pub use crate::pointwise::{BinaryPlan, UnaryPlan};
 pub use crate::pointwise_backward::{BinaryBackward, UnaryBackward};
 pub use crate::reduce::{ReduceBackward, ReducePlan};
-pub use crate::rope::{RopeBackward, RopePlan};
+pub use crate::rope::{RopeBackward, RopePlan, TypedRopeBackward, TypedRopePlan};
 pub use crate::sdpa::{SdpaBackward, SdpaPlan};
+pub use crate::sdpa_masked::{MaskedSdpaBackward, MaskedSdpaPlan};
 pub use crate::softmax::{SoftmaxBackward, SoftmaxPlan};
 pub use crate::stft::{
     CenteredStftBackward, CenteredStftPlan, IstftBackward, IstftPlan, StftBackward, StftPlan,

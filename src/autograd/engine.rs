@@ -19,7 +19,7 @@ pub(crate) struct Edge<B: Backend> {
     pub plan: B::Backward,
     pub target: usize,
     pub layout: Arc<Layout>,
-    pub dependencies: [bool; 3],
+    pub dependencies: [bool; 4],
     pub contributes: bool,
     pub take_upstream: bool,
     pub scratch: Option<B::Tensor>,
@@ -29,12 +29,12 @@ pub(crate) struct Step<B: Backend> {
     pub output: usize,
     pub extra_output: Option<usize>,
     pub save_extra: bool,
-    pub inputs: [Option<usize>; 3],
+    pub inputs: [Option<usize>; 4],
     pub forward: B::Forward,
     pub gradient: Option<usize>,
     pub edges: Vec<Edge<B>>,
-    pub dependencies: [bool; 3],
-    pub saved: [Option<SavedValue<B::Tensor>>; 3],
+    pub dependencies: [bool; 4],
+    pub saved: [Option<SavedValue<B::Tensor>>; 4],
 }
 pub(crate) struct PeepholeEdgeRef<'a, B: Backend> {
     pub plan: &'a B::Backward,
@@ -43,7 +43,7 @@ pub(crate) struct PeepholeEdgeRef<'a, B: Backend> {
 }
 pub(crate) struct PeepholeStepRef<'a, B: Backend> {
     pub output: usize,
-    pub inputs: [Option<usize>; 3],
+    pub inputs: [Option<usize>; 4],
     pub forward: &'a B::Forward,
     pub edges: &'a [PeepholeEdgeRef<'a, B>],
 }
@@ -53,7 +53,7 @@ pub(crate) struct PeepholeEdge<B: Backend> {
     pub layout: Arc<Layout>,
 }
 pub(crate) struct PeepholeRewrite<B: Backend> {
-    pub inputs: [Option<usize>; 3],
+    pub inputs: [Option<usize>; 4],
     pub elided_forward: B::Forward,
     pub fused_forward: B::Forward,
     pub edges: Vec<PeepholeEdge<B>>,
@@ -389,9 +389,12 @@ impl<B: Backend> Core<B> {
             let c = step.inputs[2]
                 .map(|i| read_value(&self.backend, &self.owners, &graph.values, i))
                 .transpose()?;
+            let d = step.inputs[3]
+                .map(|i| read_value(&self.backend, &self.owners, &graph.values, i))
+                .transpose()?;
             // Capture while the actual forward readers exclude mutation. Each node
             // retains its own versions, even when a later branch reads the same owner.
-            for operand in 0..3 {
+            for operand in 0..4 {
                 if step.dependencies[operand] {
                     let i = step.inputs[operand].unwrap();
                     step.saved[operand] = Some(
@@ -417,6 +420,8 @@ impl<B: Backend> Core<B> {
                         .map(|t| (&**t, &*graph.values[step.inputs[1].unwrap()].layout)),
                     c.as_ref()
                         .map(|t| (&**t, &*graph.values[step.inputs[2].unwrap()].layout)),
+                    d.as_ref()
+                        .map(|t| (&**t, &*graph.values[step.inputs[3].unwrap()].layout)),
                 ];
                 self.backend.forward(
                     &mut step.forward,
@@ -448,7 +453,7 @@ impl<B: Backend> Core<B> {
         self.forward_ready = false;
         self.update_ready = false;
         for step in &mut self.steps {
-            step.saved = [None, None, None];
+            step.saved = [None, None, None, None];
         }
         let graph = &self.program.0;
         for leaf in &graph.leaves {
@@ -576,7 +581,7 @@ impl<B: Backend> Core<B> {
                             )))
                 {
                     let mut reads = vec![slot_addr[upstream_index]];
-                    for operand in 0..3 {
+                    for operand in 0..4 {
                         if step.edges[0].dependencies[operand]
                             || step.edges[1].dependencies[operand]
                         {
@@ -638,7 +643,7 @@ impl<B: Backend> Core<B> {
                         continue;
                     }
                     let mut reads = vec![slot_addr[upstream_index]];
-                    for operand in 0..3 {
+                    for operand in 0..4 {
                         if edge.dependencies[operand] {
                             let s = step.saved[operand].as_ref().unwrap().read()?;
                             reads.push(self.backend.tensor_addr(s.storage()));
@@ -695,6 +700,7 @@ impl<B: Backend> Core<B> {
                 let dep0 = step.edges[0].dependencies[0] || step.edges[1].dependencies[0];
                 let dep1 = step.edges[0].dependencies[1] || step.edges[1].dependencies[1];
                 let dep2 = step.edges[0].dependencies[2] || step.edges[1].dependencies[2];
+                let dep3 = step.edges[0].dependencies[3] || step.edges[1].dependencies[3];
                 let a = if dep0 {
                     Some(step.saved[0].as_ref().unwrap().read()?)
                 } else {
@@ -710,10 +716,16 @@ impl<B: Backend> Core<B> {
                 } else {
                     None
                 };
+                let d = if dep3 {
+                    Some(step.saved[3].as_ref().unwrap().read()?)
+                } else {
+                    None
+                };
                 let inputs = [
                     a.as_ref().map(|v| (v.storage(), v.layout())),
                     b.as_ref().map(|v| (v.storage(), v.layout())),
                     c.as_ref().map(|v| (v.storage(), v.layout())),
+                    d.as_ref().map(|v| (v.storage(), v.layout())),
                 ];
                 let (e0, e1) = step.edges.split_at_mut(1);
                 let (e0, e1) = (&mut e0[0], &mut e1[0]);
@@ -757,6 +769,7 @@ impl<B: Backend> Core<B> {
                 let dep0 = step.edges[0].dependencies[0] || step.edges[1].dependencies[0];
                 let dep1 = step.edges[0].dependencies[1] || step.edges[1].dependencies[1];
                 let dep2 = step.edges[0].dependencies[2] || step.edges[1].dependencies[2];
+                let dep3 = step.edges[0].dependencies[3] || step.edges[1].dependencies[3];
                 let a = if dep0 {
                     Some(step.saved[0].as_ref().unwrap().read()?)
                 } else {
@@ -772,10 +785,16 @@ impl<B: Backend> Core<B> {
                 } else {
                     None
                 };
+                let d = if dep3 {
+                    Some(step.saved[3].as_ref().unwrap().read()?)
+                } else {
+                    None
+                };
                 let inputs = [
                     a.as_ref().map(|v| (v.storage(), v.layout())),
                     b.as_ref().map(|v| (v.storage(), v.layout())),
                     c.as_ref().map(|v| (v.storage(), v.layout())),
+                    d.as_ref().map(|v| (v.storage(), v.layout())),
                 ];
                 let upstream_layout = &definitions[step.output].layout;
                 let (e0, e1) = step.edges.split_at_mut(1);
@@ -842,10 +861,16 @@ impl<B: Backend> Core<B> {
                 } else {
                     None
                 };
+                let d = if edge.dependencies[3] {
+                    Some(step.saved[3].as_ref().unwrap().read()?)
+                } else {
+                    None
+                };
                 let inputs = [
                     a.as_ref().map(|v| (v.storage(), v.layout())),
                     b.as_ref().map(|v| (v.storage(), v.layout())),
                     c.as_ref().map(|v| (v.storage(), v.layout())),
+                    d.as_ref().map(|v| (v.storage(), v.layout())),
                 ];
                 let upstream_layout = &definitions[step.output].layout;
                 if let Some(scratch) = edge.scratch.as_mut() {
@@ -1118,7 +1143,7 @@ impl<B: Backend> Core<B> {
         self.forward_ready = false;
         self.update_ready = false;
         for step in &mut self.steps {
-            step.saved = [None, None, None];
+            step.saved = [None, None, None, None];
         }
         let graph = &self.program.0;
         for leaf in &graph.leaves {
@@ -1355,7 +1380,7 @@ impl<B: Backend> Core<B> {
     pub(crate) fn elide_duplicate_forward_steps<K, F, N>(&mut self, mut key_of: F, mut make_noop: N)
     where
         K: PartialEq,
-        F: FnMut(&B::Forward, [Option<usize>; 3]) -> Option<K>,
+        F: FnMut(&B::Forward, [Option<usize>; 4]) -> Option<K>,
         N: FnMut() -> B::Forward,
     {
         let values = &self.program.0.values;
@@ -1631,14 +1656,7 @@ impl<B: Backend> Core<B> {
             }
             parent[raw_slot] = up;
         }
-        let mut any = false;
-        for slot in 0..n_grads {
-            if parent[slot] != slot {
-                any = true;
-                break;
-            }
-        }
-        if !any {
+        if !parent.iter().enumerate().any(|(slot, &p)| p != slot) {
             return Ok(());
         }
         for root in &mut self.roots {
@@ -1758,11 +1776,11 @@ impl<B: Backend> Core<B> {
         let Some(rewrite) = fuse(values, &self.backend, s0, s1)? else {
             return Ok(None);
         };
-        let mut step_deps = [false; 3];
+        let mut step_deps = [false; 4];
         let mut new_edges = Vec::with_capacity(rewrite.edges.len());
         for edge in rewrite.edges {
             let deps = B::dependencies(&edge.plan);
-            for k in 0..3 {
+            for k in 0..4 {
                 step_deps[k] |= deps[k];
             }
             new_edges.push(Edge {
@@ -1836,18 +1854,18 @@ impl<B: Backend> Core<B> {
                 .zeros(&crate::Shape::new([0])?, mid_def.dtype)?;
             self.resources.gradient_bytes -= mid_bytes;
         }
-        self.steps[idx].inputs = [None, None, None];
+        self.steps[idx].inputs = [None, None, None, None];
         self.steps[idx].forward = rewrite.elided_forward;
         self.steps[idx].gradient = None;
         self.steps[idx].edges.clear();
-        self.steps[idx].dependencies = [false; 3];
-        self.steps[idx].saved = [None, None, None];
+        self.steps[idx].dependencies = [false; 4];
+        self.steps[idx].saved = [None, None, None, None];
 
         self.steps[idx + 1].inputs = rewrite.inputs;
         self.steps[idx + 1].forward = rewrite.fused_forward;
         self.steps[idx + 1].edges = new_edges;
         self.steps[idx + 1].dependencies = step_deps;
-        self.steps[idx + 1].saved = [None, None, None];
+        self.steps[idx + 1].saved = [None, None, None, None];
         Ok(Some(v_mid))
     }
     #[cfg(feature = "cuda")]

@@ -23,6 +23,11 @@ use super::{
         fa_cuda_sdpa_f16_bwd_dq, fa_cuda_sdpa_f16_bwd_fused, fa_cuda_sdpa_f16_bwd_prep,
         fa_cuda_sdpa_f16_copy_or_acc, fa_cuda_sdpa_f16_fwd, fa_cuda_sdpa_f16_prepare,
     },
+    sdpa_masked::{
+        DeviceMaskInput, NativeMaskedSdpaStrides, build_mask_desc, fa_cuda_sdpa_masked_bwd,
+        fa_cuda_sdpa_masked_fwd, fa_cuda_sdpa_masked_prepare, offset_const_ptr, offset_mut_ptr,
+        sdpa_dtype_code,
+    },
     tape::{Backward as F32Backward, CudaFusedPlan, Forward as F32Forward, Gpu},
 };
 #[cfg(feature = "cudnn")]
@@ -37,7 +42,8 @@ use crate::autograd::{
 };
 use crate::{
     Bf16Tensor, BinaryOp, BinaryOperand, CastSpec, ComplexBinaryOp, DType, F16Tensor, GradientMode,
-    Layout, NormKind, PrecisionPolicy, Result, SdpaSpec, Shape, Shared, StorageId, Tensor, UnaryOp,
+    Layout, NormKind, PrecisionPolicy, Result, RopeLayout, SdpaMask, SdpaSpec, Shape, Shared,
+    StorageId, Tensor, UnaryOp,
     bmm::{build_backward_desc as bmm_backward_desc, build_forward_desc as bmm_forward_desc},
     cuda::{self, check, nonnull},
     error::invalid,
@@ -555,6 +561,50 @@ pub(crate) struct HalfRmsNormState {
     inv_rms: Option<DeviceTensor>,
 }
 
+pub(crate) struct MaskedSdpaTapeState {
+    spec: SdpaSpec,
+    dtype: DType,
+    lse: Option<DeviceTensor>,
+    d_row: Option<DeviceTensor>,
+    o_ptr: Option<*const c_void>,
+    ov: SdpaView4,
+    dq_accum: Option<DeviceTensor>,
+    dbias_accum: Option<DeviceTensor>,
+    dk_cache: Option<DeviceTypedTensor>,
+    dv_cache: Option<DeviceTypedTensor>,
+    dbias_cache: Option<DeviceTypedTensor>,
+    launch_operand: Option<usize>,
+    has_dq: bool,
+    has_dk: bool,
+    has_dv: bool,
+    has_dbias: bool,
+    allow_nondet: bool,
+}
+
+impl MaskedSdpaTapeState {
+    fn new(spec: SdpaSpec, dtype: DType, ov: SdpaView4, allow_nondet: bool) -> Self {
+        Self {
+            spec,
+            dtype,
+            lse: None,
+            d_row: None,
+            o_ptr: None,
+            ov,
+            dq_accum: None,
+            dbias_accum: None,
+            dk_cache: None,
+            dv_cache: None,
+            dbias_cache: None,
+            launch_operand: None,
+            has_dq: false,
+            has_dk: false,
+            has_dv: false,
+            has_dbias: false,
+            allow_nondet,
+        }
+    }
+}
+
 #[cfg(feature = "cudnn")]
 struct NvrtcHalfTranspose {
     cuda: Cuda,
@@ -578,6 +628,7 @@ impl Drop for NvrtcHalfTranspose {
 }
 
 #[cfg(feature = "cudnn")]
+#[allow(clippy::large_enum_variant)]
 enum HalfTransposePlan {
     Tiled(NvrtcHalfTranspose),
     Cast {
@@ -889,6 +940,7 @@ impl ConvNlcAux {
 pub(crate) struct TypedGpu {
     pub(crate) gpu: Gpu,
     last_half_sdpa: RefCell<Option<Rc<RefCell<HalfSdpaTapeState>>>>,
+    last_masked_sdpa: RefCell<Option<Rc<RefCell<MaskedSdpaTapeState>>>>,
     last_half_rmsnorm: RefCell<Option<Rc<RefCell<HalfRmsNormState>>>>,
     graph_fork_active: Rc<Cell<bool>>,
 }
@@ -898,6 +950,7 @@ impl TypedGpu {
         Self {
             gpu,
             last_half_sdpa: RefCell::new(None),
+            last_masked_sdpa: RefCell::new(None),
             last_half_rmsnorm: RefCell::new(None),
             graph_fork_active: Rc::new(Cell::new(false)),
         }
@@ -915,9 +968,9 @@ fn sdpa_view_strides(v: &SdpaView4) -> Bf16SdpaStrides {
 
 pub(crate) struct PromotedForward {
     inner: F32Forward,
-    input_casts: [Option<cuda::CastPlan>; 3],
-    input_bufs: [Option<DeviceTensor>; 3],
-    input_layouts: [Option<Layout>; 3],
+    input_casts: [Option<cuda::CastPlan>; 4],
+    input_bufs: [Option<DeviceTensor>; 4],
+    input_layouts: [Option<Layout>; 4],
     out_buf: DeviceTensor,
     out_layout: Layout,
     out_cast: cuda::CastPlan,
@@ -1025,15 +1078,24 @@ pub(crate) enum TypedForward {
         vv: SdpaView4,
         ov: SdpaView4,
     },
+    TypedRope(Box<cuda::TypedRopePlan>),
+    MaskedSdpa {
+        cuda: Cuda,
+        state: Rc<RefCell<MaskedSdpaTapeState>>,
+        qv: SdpaView4,
+        kv: SdpaView4,
+        vv: SdpaView4,
+        ov: SdpaView4,
+    },
     Promoted(Box<PromotedForward>),
 }
 
 pub(crate) struct PromotedBackward {
     inner: F32Backward,
-    deps: [bool; 3],
-    input_casts: [Option<cuda::CastPlan>; 3],
-    input_bufs: [Option<DeviceTensor>; 3],
-    input_layouts: [Option<Layout>; 3],
+    deps: [bool; 4],
+    input_casts: [Option<cuda::CastPlan>; 4],
+    input_bufs: [Option<DeviceTensor>; 4],
+    input_layouts: [Option<Layout>; 4],
     upstream_cast: cuda::CastPlan,
     upstream_buf: DeviceTensor,
     upstream_layout: Layout,
@@ -1136,6 +1198,22 @@ pub(crate) enum TypedBackward {
         vv: SdpaView4,
         dyv: SdpaView4,
         outv: SdpaView4,
+    },
+    TypedRope {
+        plan: Box<cuda::TypedRopeBackward>,
+        has_pos_offset: bool,
+    },
+    MaskedSdpa {
+        cuda: Cuda,
+        state: Rc<RefCell<MaskedSdpaTapeState>>,
+        operand: usize,
+        qv: SdpaView4,
+        kv: SdpaView4,
+        vv: SdpaView4,
+        dyv: SdpaView4,
+        outv: Option<SdpaView4>,
+        cache_layout: Option<Layout>,
+        cache_copy: Option<Box<cuda::CastBackward>>,
     },
     Promoted(Box<PromotedBackward>),
 }
@@ -1709,7 +1787,7 @@ impl Backend for TypedGpu {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         output: (&Layout, DType),
     ) -> Result<TypedForward> {
         *self.last_half_sdpa.borrow_mut() = None;
@@ -1890,6 +1968,60 @@ impl Backend for TypedGpu {
             }
         }
 
+        if let Operation::Rope(spec) = op {
+            let dtype = output.1;
+            if matches!(dtype, DType::F32 | DType::Bf16 | DType::F16)
+                && inputs[0].is_some_and(|(_, dt)| dt == dtype)
+                && (dtype != DType::F32
+                    || inputs[1].is_some()
+                    || inputs[2].is_some()
+                    || spec.layout() != RopeLayout::HalfSplit)
+            {
+                return Ok(TypedForward::TypedRope(Box::new(cuda::TypedRopePlan::new(
+                    cuda,
+                    dtype,
+                    spec,
+                    inputs[0].unwrap().0,
+                    output.0,
+                )?)));
+            }
+        }
+
+        if let Operation::Sdpa(spec) = op {
+            if !spec.is_standard_mask() {
+                let dtype = output.1;
+                let _ = sdpa_dtype_code(dtype)?;
+                if inputs[0].is_some_and(|(_, dt)| dt == dtype)
+                    && inputs[1].is_some_and(|(_, dt)| dt == dtype)
+                    && inputs[2].is_some_and(|(_, dt)| dt == dtype)
+                {
+                    let qs = spec.query_shape();
+                    let kvs = spec.kv_shape();
+                    let qv = SdpaView4::new(inputs[0].unwrap().0, &qs, false)?;
+                    let kv = SdpaView4::new(inputs[1].unwrap().0, &kvs, false)?;
+                    let vv = SdpaView4::new(inputs[2].unwrap().0, &kvs, false)?;
+                    let ov = SdpaView4::new(output.0, &qs, true)?;
+                    // SAFETY: retained live CUDA session; configures opt-in SMEM outside capture.
+                    check(unsafe { fa_cuda_sdpa_masked_prepare(cuda.session.ptr()) })?;
+                    let state = Rc::new(RefCell::new(MaskedSdpaTapeState::new(
+                        *spec,
+                        dtype,
+                        ov,
+                        allow_nondeterministic_sdpa(cuda),
+                    )));
+                    *self.last_masked_sdpa.borrow_mut() = Some(Rc::clone(&state));
+                    return Ok(TypedForward::MaskedSdpa {
+                        cuda: cuda.clone(),
+                        state,
+                        qv,
+                        kv,
+                        vv,
+                        ov,
+                    });
+                }
+            }
+        }
+
         if all_f32 {
             return Ok(TypedForward::DirectF32(
                 self.gpu.forward_plan(op, inputs, output)?,
@@ -2014,10 +2146,10 @@ impl Backend for TypedGpu {
         }
 
         // Preallocated FP32 conversion scratch route (0 hot allocs, CUDA Graph capture safe).
-        let mut input_casts: [Option<cuda::CastPlan>; 3] = [None, None, None];
-        let mut input_bufs: [Option<DeviceTensor>; 3] = [None, None, None];
-        let mut input_layouts: [Option<Layout>; 3] = [None, None, None];
-        for k in 0..3 {
+        let mut input_casts: [Option<cuda::CastPlan>; 4] = [None, None, None, None];
+        let mut input_bufs: [Option<DeviceTensor>; 4] = [None, None, None, None];
+        let mut input_layouts: [Option<Layout>; 4] = [None, None, None, None];
+        for k in 0..4 {
             if let Some((layout, dt)) = inputs[k] {
                 let contig = Layout::contiguous(layout.shape().dims())?;
                 let spec = CastSpec::new(dt, DType::F32)?;
@@ -2038,6 +2170,7 @@ impl Backend for TypedGpu {
             input_layouts[0].as_ref().map(|l| (l, DType::F32)),
             input_layouts[1].as_ref().map(|l| (l, DType::F32)),
             input_layouts[2].as_ref().map(|l| (l, DType::F32)),
+            input_layouts[3].as_ref().map(|l| (l, DType::F32)),
         ];
         let inner = self
             .gpu
@@ -2057,7 +2190,7 @@ impl Backend for TypedGpu {
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         upstream: (&Layout, DType),
         output: (&Layout, DType),
     ) -> Result<TypedBackward> {
@@ -2269,6 +2402,175 @@ impl Backend for TypedGpu {
             }
         }
 
+        if let Operation::Rope(spec) = op {
+            let dtype = output.1;
+            if matches!(dtype, DType::F32 | DType::Bf16 | DType::F16)
+                && upstream.1 == dtype
+                && (dtype != DType::F32
+                    || inputs[1].is_some()
+                    || inputs[2].is_some()
+                    || spec.layout() != RopeLayout::HalfSplit)
+            {
+                return Ok(TypedBackward::TypedRope {
+                    plan: Box::new(cuda::TypedRopeBackward::new(
+                        cuda, dtype, spec, upstream.0, output.0,
+                    )?),
+                    has_pos_offset: inputs[2].is_some(),
+                });
+            }
+        }
+
+        if let Operation::Sdpa(spec) = op {
+            if !spec.is_standard_mask() {
+                let dtype = upstream.1;
+                if matches!(dtype, DType::F32 | DType::Bf16 | DType::F16)
+                    && inputs[0].is_some_and(|(_, dt)| dt == dtype)
+                    && inputs[1].is_some_and(|(_, dt)| dt == dtype)
+                    && inputs[2].is_some_and(|(_, dt)| dt == dtype)
+                {
+                    if let Some(state) = self.last_masked_sdpa.borrow().clone() {
+                        let matches_state = {
+                            let st = state.borrow();
+                            st.spec == *spec && st.dtype == dtype
+                        };
+                        if matches_state {
+                            let qs = spec.query_shape();
+                            let kvs = spec.kv_shape();
+                            let qv = SdpaView4::new(inputs[0].unwrap().0, &qs, false)?;
+                            let kv = SdpaView4::new(inputs[1].unwrap().0, &kvs, false)?;
+                            let vv = SdpaView4::new(inputs[2].unwrap().0, &kvs, false)?;
+                            let dyv = SdpaView4::new(upstream.0, &qs, false)?;
+                            let outv = match operand {
+                                0 => Some(SdpaView4::new(output.0, &qs, true)?),
+                                1 | 2 => Some(SdpaView4::new(output.0, &kvs, true)?),
+                                3 => {
+                                    if !output.0.is_contiguous() || output.0.offset() != 0 {
+                                        return Err(invalid(
+                                            "CUDA MaskedSdpa dBias output must be contiguous",
+                                        ));
+                                    }
+                                    None
+                                }
+                                _ => {
+                                    return Err(invalid("invalid SDPA backward operand index"));
+                                }
+                            };
+                            let mut cache_layout = None;
+                            let mut cache_copy = None;
+                            {
+                                let mut st = state.borrow_mut();
+                                if st.launch_operand.is_none() {
+                                    st.launch_operand = Some(operand);
+                                    if !qs.is_empty() {
+                                        let bh = spec.batch() * spec.num_heads();
+                                        st.lse = Some(cuda.zeros([bh, spec.seq_q()])?);
+                                        st.d_row = Some(cuda.zeros([bh, spec.seq_q()])?);
+                                    }
+                                }
+                                let is_launcher = st.launch_operand == Some(operand);
+                                match operand {
+                                    0 => {
+                                        st.has_dq = true;
+                                        if st.allow_nondet
+                                            && !qs.is_empty()
+                                            && st.dq_accum.is_none()
+                                        {
+                                            st.dq_accum = Some(cuda.zeros(qs.dims())?);
+                                        }
+                                    }
+                                    1 => {
+                                        st.has_dk = true;
+                                        if !is_launcher && !kvs.is_empty() {
+                                            st.dk_cache =
+                                                Some(cuda.zeros_typed(dtype, kvs.dims())?);
+                                            let cl = Layout::contiguous(kvs.dims())?;
+                                            let cp = cuda::CastBackward::new(
+                                                cuda,
+                                                CastSpec::new(dtype, dtype)?,
+                                                &cl,
+                                                output.0,
+                                            )?;
+                                            cache_layout = Some(cl);
+                                            cache_copy = Some(Box::new(cp));
+                                        }
+                                    }
+                                    2 => {
+                                        st.has_dv = true;
+                                        if !is_launcher && !kvs.is_empty() {
+                                            st.dv_cache =
+                                                Some(cuda.zeros_typed(dtype, kvs.dims())?);
+                                            let cl = Layout::contiguous(kvs.dims())?;
+                                            let cp = cuda::CastBackward::new(
+                                                cuda,
+                                                CastSpec::new(dtype, dtype)?,
+                                                &cl,
+                                                output.0,
+                                            )?;
+                                            cache_layout = Some(cl);
+                                            cache_copy = Some(Box::new(cp));
+                                        }
+                                    }
+                                    3 => {
+                                        st.has_dbias = true;
+                                        let SdpaMask::AdditiveBias {
+                                            mask_batch,
+                                            mask_heads,
+                                            bias_dtype,
+                                        } = spec.mask()
+                                        else {
+                                            return Err(invalid(
+                                                "dBias backward requires AdditiveBias mask",
+                                            ));
+                                        };
+                                        if output.1 != bias_dtype {
+                                            return Err(invalid(
+                                                "CUDA MaskedSdpa dBias dtype mismatch",
+                                            ));
+                                        }
+                                        if st.allow_nondet && st.dbias_accum.is_none() {
+                                            st.dbias_accum = Some(cuda.zeros([
+                                                mask_batch,
+                                                mask_heads,
+                                                spec.seq_q(),
+                                                spec.seq_k(),
+                                            ])?);
+                                        }
+                                        if !is_launcher {
+                                            let dims = output.0.shape().dims();
+                                            st.dbias_cache =
+                                                Some(cuda.zeros_typed(bias_dtype, dims)?);
+                                            let cl = Layout::contiguous(dims)?;
+                                            let cp = cuda::CastBackward::new(
+                                                cuda,
+                                                CastSpec::new(bias_dtype, bias_dtype)?,
+                                                &cl,
+                                                output.0,
+                                            )?;
+                                            cache_layout = Some(cl);
+                                            cache_copy = Some(Box::new(cp));
+                                        }
+                                    }
+                                    _ => unreachable!(),
+                                }
+                            }
+                            return Ok(TypedBackward::MaskedSdpa {
+                                cuda: cuda.clone(),
+                                state,
+                                operand,
+                                qv,
+                                kv,
+                                vv,
+                                dyv,
+                                outv,
+                                cache_layout,
+                                cache_copy,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         if all_f32 {
             return Ok(TypedBackward::DirectF32(
                 self.gpu
@@ -2471,8 +2773,8 @@ impl Backend for TypedGpu {
         }
 
         // Preallocated FP32 conversion scratch route.
-        let mut input_layouts: [Option<Layout>; 3] = [None, None, None];
-        for k in 0..3 {
+        let mut input_layouts: [Option<Layout>; 4] = [None, None, None, None];
+        for k in 0..4 {
             if let Some((layout, _)) = inputs[k] {
                 input_layouts[k] = Some(Layout::contiguous(layout.shape().dims())?);
             }
@@ -2483,6 +2785,7 @@ impl Backend for TypedGpu {
             input_layouts[0].as_ref().map(|l| (l, DType::F32)),
             input_layouts[1].as_ref().map(|l| (l, DType::F32)),
             input_layouts[2].as_ref().map(|l| (l, DType::F32)),
+            input_layouts[3].as_ref().map(|l| (l, DType::F32)),
         ];
         let inner = self.gpu.backward_plan(
             op,
@@ -2492,9 +2795,9 @@ impl Backend for TypedGpu {
             (&out_layout, DType::F32),
         )?;
         let deps = Gpu::dependencies(&inner);
-        let mut input_casts: [Option<cuda::CastPlan>; 3] = [None, None, None];
-        let mut input_bufs: [Option<DeviceTensor>; 3] = [None, None, None];
-        for k in 0..3 {
+        let mut input_casts: [Option<cuda::CastPlan>; 4] = [None, None, None, None];
+        let mut input_bufs: [Option<DeviceTensor>; 4] = [None, None, None, None];
+        for k in 0..4 {
             if deps[k] {
                 if let Some((layout, dt)) = inputs[k] {
                     let contig = input_layouts[k].as_ref().unwrap();
@@ -2535,85 +2838,113 @@ impl Backend for TypedGpu {
         })))
     }
 
-    fn dependencies(plan: &TypedBackward) -> [bool; 3] {
+    fn dependencies(plan: &TypedBackward) -> [bool; 4] {
         match plan {
             TypedBackward::DirectF32(p) => Gpu::dependencies(p),
-            TypedBackward::ComplexConj(_) => [false; 3],
+            TypedBackward::ComplexConj(_) => [false; 4],
             TypedBackward::ComplexBinary { plan: p, .. } => [
                 p.input_required() && p.operand() == 1,
                 p.input_required() && p.operand() == 0,
                 false,
+                false,
             ],
-            TypedBackward::ComplexAbs(_) => [true, false, false],
+            TypedBackward::ComplexAbs(_) => [true, false, false, false],
             TypedBackward::Embedding(_)
             | TypedBackward::IndexSelect(_)
             | TypedBackward::Gather(_)
-            | TypedBackward::ScatterAdd(_) => [false, true, false],
-            TypedBackward::Cast(p) => [p.input_required(), false, false],
+            | TypedBackward::ScatterAdd(_) => [false, true, false, false],
+            TypedBackward::Cast(p) => [p.input_required(), false, false, false],
             TypedBackward::LtGemm { operand, .. } => {
                 if *operand == 0 {
-                    [false, true, false]
+                    [false, true, false, false]
                 } else {
-                    [true, false, false]
+                    [true, false, false, false]
                 }
             }
             #[cfg(feature = "cudnn")]
             TypedBackward::CudnnTcConv { operand, .. } => {
                 if *operand == 0 {
-                    [false, true, false]
+                    [false, true, false, false]
                 } else {
-                    [true, false, false]
+                    [true, false, false, false]
                 }
             }
-            TypedBackward::HalfNorm { x_slot, .. } => [*x_slot == 0, false, *x_slot == 2],
-            TypedBackward::HalfUnary { op, .. } => [*op != UnaryOp::Neg, false, false],
+            TypedBackward::HalfNorm { x_slot, .. } => [*x_slot == 0, false, *x_slot == 2, false],
+            TypedBackward::HalfUnary { op, .. } => [*op != UnaryOp::Neg, false, false, false],
             TypedBackward::HalfBinary { op, operand, .. } => {
                 if *operand == 0 {
-                    [false, matches!(op, BinaryOp::Mul | BinaryOp::Div), false]
+                    [
+                        false,
+                        matches!(op, BinaryOp::Mul | BinaryOp::Div),
+                        false,
+                        false,
+                    ]
                 } else {
                     [
                         matches!(op, BinaryOp::Mul | BinaryOp::Div),
                         *op == BinaryOp::Div,
                         false,
+                        false,
                     ]
                 }
             }
-            TypedBackward::HalfAddBiasBwd { .. } => [false, false, false],
+            TypedBackward::HalfAddBiasBwd { .. } => [false, false, false, false],
             TypedBackward::HalfSwiGluBwd { .. } | TypedBackward::HalfBiasSiluBwd { .. } => {
-                [true, true, false]
+                [true, true, false, false]
             }
-            TypedBackward::HalfSquareF32PendingBwd { .. } => [true, true, false],
-            TypedBackward::HalfSquareReduceBwd { has_sub, .. } => [true, *has_sub, false],
+            TypedBackward::HalfSquareF32PendingBwd { .. } => [true, true, false, false],
+            TypedBackward::HalfSquareReduceBwd { has_sub, .. } => [true, *has_sub, false, false],
             TypedBackward::HalfSdpa { state, operand, .. } => {
                 let st = state.borrow();
                 if st.direct_targets {
                     if st.direct_launch_operand == Some(*operand) {
                         if !st.has_dq && !st.has_dk && st.has_dv {
-                            [true, true, false]
+                            [true, true, false, false]
                         } else {
-                            [true, true, true]
+                            [true, true, true, false]
                         }
                     } else {
-                        [false, false, false]
+                        [false, false, false, false]
                     }
                 } else {
                     match *operand {
-                        0 => [true, true, true],
+                        0 => [true, true, true, false],
                         1 => {
                             if st.use_fused() {
-                                [false, false, false]
+                                [false, false, false, false]
                             } else {
-                                [true, true, true]
+                                [true, true, true, false]
                             }
                         }
                         _ => {
                             if st.use_fused() || st.has_dk {
-                                [false, false, false]
+                                [false, false, false, false]
                             } else {
-                                [true, true, false]
+                                [true, true, false, false]
                             }
                         }
                     }
+                }
+            }
+            TypedBackward::TypedRope {
+                plan,
+                has_pos_offset,
+            } => [
+                false,
+                plan.spec().max_segments().is_some(),
+                *has_pos_offset || plan.spec().has_dynamic_pos_offset(),
+                false,
+            ],
+            TypedBackward::MaskedSdpa { state, operand, .. } => {
+                let st = state.borrow();
+                if st.launch_operand == Some(*operand) {
+                    let need_v = st.has_dq
+                        || st.has_dk
+                        || st.has_dbias
+                        || matches!(st.spec.mask(), SdpaMask::AdditiveBias { .. });
+                    [true, true, need_v, st.spec.requires_mask_input()]
+                } else {
+                    [false, false, false, false]
                 }
             }
             TypedBackward::Promoted(p) => p.deps,
@@ -2690,8 +3021,14 @@ impl Backend for TypedGpu {
                 metadata: size_of::<TypedForward>(),
                 ..PlanMemory::default()
             },
-            TypedForward::HalfSdpa { .. } => PlanMemory {
+            TypedForward::HalfSdpa { .. } | TypedForward::MaskedSdpa { .. } => PlanMemory {
                 metadata: size_of::<TypedForward>(),
+                ..PlanMemory::default()
+            },
+            TypedForward::TypedRope(p) => PlanMemory {
+                workspace: p.workspace_bytes(),
+                metadata: p.host_metadata_bytes(),
+                shared: p.shared_memory_bytes_per_block(),
                 ..PlanMemory::default()
             },
             TypedForward::Promoted(p) => {
@@ -2846,6 +3183,66 @@ impl Backend for TypedGpu {
                     ..PlanMemory::default()
                 }
             }
+            TypedBackward::TypedRope { plan, .. } => PlanMemory {
+                workspace: plan.workspace_bytes(),
+                metadata: plan.host_metadata_bytes(),
+                shared: plan.shared_memory_bytes_per_block(),
+                ..PlanMemory::default()
+            },
+            TypedBackward::MaskedSdpa { state, operand, .. } => {
+                let st = state.borrow();
+                let mut workspace = 0usize;
+                if st.launch_operand == Some(*operand) {
+                    workspace = workspace
+                        .saturating_add(
+                            st.lse
+                                .as_ref()
+                                .map_or(0, |t| t.shape().len() * size_of::<f32>()),
+                        )
+                        .saturating_add(
+                            st.d_row
+                                .as_ref()
+                                .map_or(0, |t| t.shape().len() * size_of::<f32>()),
+                        )
+                        .saturating_add(
+                            st.dq_accum
+                                .as_ref()
+                                .map_or(0, |t| t.shape().len() * size_of::<f32>()),
+                        )
+                        .saturating_add(
+                            st.dbias_accum
+                                .as_ref()
+                                .map_or(0, |t| t.shape().len() * size_of::<f32>()),
+                        );
+                }
+                if *operand == 1 {
+                    workspace = workspace.saturating_add(
+                        st.dk_cache.as_ref().map_or(0, DeviceTypedTensor::byte_len),
+                    );
+                }
+                if *operand == 2 {
+                    workspace = workspace.saturating_add(
+                        st.dv_cache.as_ref().map_or(0, DeviceTypedTensor::byte_len),
+                    );
+                }
+                if *operand == 3 {
+                    workspace = workspace.saturating_add(
+                        st.dbias_cache
+                            .as_ref()
+                            .map_or(0, DeviceTypedTensor::byte_len),
+                    );
+                }
+                PlanMemory {
+                    workspace,
+                    metadata: size_of::<TypedBackward>()
+                        + if st.launch_operand == Some(*operand) {
+                            size_of::<MaskedSdpaTapeState>()
+                        } else {
+                            0
+                        },
+                    ..PlanMemory::default()
+                }
+            }
             TypedBackward::Promoted(p) => {
                 let mut scratch = (p.upstream_buf.shape().len() + p.out_buf.shape().len())
                     * size_of::<f32>()
@@ -2975,7 +3372,7 @@ impl Backend for TypedGpu {
     fn forward(
         &self,
         plan: &mut TypedForward,
-        inputs: [Option<Read<'_, DeviceTypedTensor>>; 3],
+        inputs: [Option<Read<'_, DeviceTypedTensor>>; 4],
         output: Write<'_, DeviceTypedTensor>,
     ) -> Result<()> {
         match plan {
@@ -3010,6 +3407,7 @@ impl Backend for TypedGpu {
                     f32_read(inputs[0])?,
                     f32_read(inputs[1])?,
                     f32_read(inputs[2])?,
+                    f32_read(inputs[3])?,
                 ];
                 let out_f32 = output.0.as_f32_mut()?;
                 self.gpu.forward(p, f32_in, (out_f32, output.1))
@@ -3521,8 +3919,84 @@ impl Backend for TypedGpu {
                 st.o_ptr = Some(unsafe { o.offset(ov.offset).cast_const() });
                 Ok(())
             }
+            TypedForward::TypedRope(p) => {
+                let (x_t, x_l) = inputs[0].unwrap();
+                let x_v = x_t.view(x_l)?;
+                let mut y_v = output.0.view_mut(output.1)?;
+                p.run(
+                    &x_v,
+                    inputs[1].map(|(t, _)| t),
+                    inputs[2].map(|(t, _)| t),
+                    &mut y_v,
+                )
+            }
+            TypedForward::MaskedSdpa {
+                cuda,
+                state,
+                qv,
+                kv,
+                vv,
+                ov,
+            } => {
+                let (spec, dtype) = {
+                    let st = state.borrow();
+                    (st.spec, st.dtype)
+                };
+                let qt = inputs[0].unwrap().0;
+                let kt = inputs[1].unwrap().0;
+                let vt = inputs[2].unwrap().0;
+                cuda.owns_typed(qt)?;
+                cuda.owns_typed(kt)?;
+                cuda.owns_typed(vt)?;
+                cuda.owns_typed(output.0)?;
+                if spec.query_shape().is_empty() {
+                    return Ok(());
+                }
+                let mask_desc = build_mask_desc(
+                    cuda,
+                    spec,
+                    inputs[3].map(|(t, _)| DeviceMaskInput::Typed(t)),
+                    None,
+                )?;
+                let dt_code = sdpa_dtype_code(dtype)?;
+                let mut st = state.borrow_mut();
+                let lse_ptr = st
+                    .lse
+                    .as_mut()
+                    .map_or(std::ptr::null_mut(), DeviceTensor::write);
+                let out_ptr = output.0.raw_write();
+                // SAFETY: validated session ownership, dtypes, SdpaView4 offsets/strides, and exclusive output.
+                check(unsafe {
+                    fa_cuda_sdpa_masked_fwd(
+                        cuda.session.ptr(),
+                        dt_code,
+                        spec.batch() as u64,
+                        spec.num_heads() as u64,
+                        spec.num_kv_heads() as u64,
+                        spec.seq_q() as u64,
+                        spec.seq_k() as u64,
+                        spec.head_dim() as u64,
+                        spec.scale(),
+                        mask_desc,
+                        offset_const_ptr(qt.raw_read(), qv.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*qv),
+                        offset_const_ptr(kt.raw_read(), kv.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*kv),
+                        offset_const_ptr(vt.raw_read(), vv.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*vv),
+                        offset_mut_ptr(out_ptr, ov.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*ov),
+                        lse_ptr,
+                        std::ptr::null_mut(),
+                    )
+                })?;
+                // SAFETY: `prepare.rs` pins differentiable SDPA output `O` through backward.
+                st.o_ptr =
+                    Some(unsafe { offset_const_ptr(out_ptr.cast_const(), ov.offset, dtype) });
+                Ok(())
+            }
             TypedForward::Promoted(p) => {
-                for k in 0..3 {
+                for k in 0..4 {
                     if let (Some((t, l)), Some(cast), Some(buf), Some(cl)) = (
                         inputs[k],
                         p.input_casts[k].as_ref(),
@@ -3538,6 +4012,7 @@ impl Backend for TypedGpu {
                     p.input_bufs[0].as_ref().zip(p.input_layouts[0].as_ref()),
                     p.input_bufs[1].as_ref().zip(p.input_layouts[1].as_ref()),
                     p.input_bufs[2].as_ref().zip(p.input_layouts[2].as_ref()),
+                    p.input_bufs[3].as_ref().zip(p.input_layouts[3].as_ref()),
                 ];
                 self.gpu
                     .forward(&mut p.inner, f32_in, (&mut p.out_buf, &p.out_layout))?;
@@ -3551,7 +4026,7 @@ impl Backend for TypedGpu {
     fn backward(
         &self,
         plan: &mut TypedBackward,
-        inputs: [Option<Read<'_, DeviceTypedTensor>>; 3],
+        inputs: [Option<Read<'_, DeviceTypedTensor>>; 4],
         upstream: Read<'_, DeviceTypedTensor>,
         output: Write<'_, DeviceTypedTensor>,
         mode: GradientMode,
@@ -3586,6 +4061,7 @@ impl Backend for TypedGpu {
                     f32_read(inputs[0])?,
                     f32_read(inputs[1])?,
                     f32_read(inputs[2])?,
+                    f32_read(inputs[3])?,
                 ];
                 let up_f32 = upstream.0.as_f32()?;
                 let out_f32 = output.0.as_f32_mut()?;
@@ -5038,8 +5514,217 @@ impl Backend for TypedGpu {
                     }
                 }
             }
+            TypedBackward::TypedRope { plan, .. } => {
+                let dy_v = upstream.0.view(upstream.1)?;
+                let mut dx_v = output.0.view_mut(output.1)?;
+                plan.run(
+                    &dy_v,
+                    inputs[1].map(|(t, _)| t),
+                    inputs[2].map(|(t, _)| t),
+                    &mut dx_v,
+                    mode,
+                )
+            }
+            TypedBackward::MaskedSdpa {
+                cuda,
+                state,
+                operand,
+                qv,
+                kv,
+                vv,
+                dyv,
+                outv,
+                cache_layout,
+                cache_copy,
+            } => {
+                let (spec, dtype, is_launcher) = {
+                    let st = state.borrow();
+                    (st.spec, st.dtype, st.launch_operand == Some(*operand))
+                };
+                if spec.query_shape().is_empty() {
+                    return Ok(());
+                }
+                if !is_launcher {
+                    let st = state.borrow();
+                    let cache = match *operand {
+                        1 => st.dk_cache.as_ref(),
+                        2 => st.dv_cache.as_ref(),
+                        3 => st.dbias_cache.as_ref(),
+                        _ => None,
+                    }
+                    .ok_or_else(|| invalid("missing cached masked SDPA backward gradient"))?;
+                    let cl = cache_layout
+                        .as_ref()
+                        .ok_or_else(|| invalid("missing cached masked SDPA layout"))?;
+                    let cp = cache_copy
+                        .as_ref()
+                        .ok_or_else(|| invalid("missing cached masked SDPA copy plan"))?;
+                    let src_v = cache.view(cl)?;
+                    let mut dst_v = output.0.view_mut(output.1)?;
+                    return cp.run(&src_v, &mut dst_v, mode);
+                }
+
+                let qt = inputs[0].unwrap().0;
+                let kt = inputs[1].unwrap().0;
+                cuda.owns_typed(qt)?;
+                cuda.owns_typed(kt)?;
+                cuda.owns_typed(upstream.0)?;
+                cuda.owns_typed(output.0)?;
+                let (v_ptr, sv) = if let Some((vt, _)) = inputs[2] {
+                    cuda.owns_typed(vt)?;
+                    (
+                        // SAFETY: validated view offset lies within device tensor vt.
+                        unsafe { offset_const_ptr(vt.raw_read(), vv.offset, dtype) },
+                        NativeMaskedSdpaStrides::from_view(*vv),
+                    )
+                } else {
+                    (std::ptr::null(), NativeMaskedSdpaStrides::zero())
+                };
+                let mask_desc = build_mask_desc(
+                    cuda,
+                    spec,
+                    inputs[3].map(|(t, _)| DeviceMaskInput::Typed(t)),
+                    None,
+                )?;
+                let dt_code = sdpa_dtype_code(dtype)?;
+                let acc_self = i32::from(mode == GradientMode::Accumulate);
+                let kv_dense = {
+                    let d = spec.head_dim() as i64;
+                    let tk = spec.seq_k() as i64;
+                    let hkv = spec.num_kv_heads() as i64;
+                    NativeMaskedSdpaStrides {
+                        sb: hkv * tk * d,
+                        sh: tk * d,
+                        st: d,
+                        sd: 1,
+                    }
+                };
+                let mut st = state.borrow_mut();
+                let o_ptr = st.o_ptr.unwrap_or(std::ptr::null());
+                let so = NativeMaskedSdpaStrides::from_view(st.ov);
+                let allow_nondet = i32::from(st.allow_nondet);
+                let has_dk = st.has_dk;
+                let has_dv = st.has_dv;
+                let has_dbias = st.has_dbias;
+                let MaskedSdpaTapeState {
+                    lse,
+                    d_row,
+                    dq_accum,
+                    dbias_accum,
+                    dk_cache,
+                    dv_cache,
+                    dbias_cache,
+                    ..
+                } = &mut *st;
+                let lse_ptr = lse
+                    .as_mut()
+                    .ok_or_else(|| invalid("missing LSE buffer for masked SDPA backward"))?
+                    .write();
+                let d_row_ptr = d_row
+                    .as_mut()
+                    .ok_or_else(|| invalid("missing D_row buffer for masked SDPA backward"))?
+                    .write();
+                let dq_accum_ptr = dq_accum
+                    .as_mut()
+                    .map_or(std::ptr::null_mut(), DeviceTensor::write);
+                let dbias_accum_ptr = dbias_accum
+                    .as_mut()
+                    .map_or(std::ptr::null_mut(), DeviceTensor::write);
+
+                let (dq_ptr, sdq, acc_dq) = if *operand == 0 {
+                    let ov = outv.unwrap();
+                    (
+                        // SAFETY: validated view offset lies within device tensor output.
+                        unsafe { offset_mut_ptr(output.0.raw_write(), ov.offset, dtype) },
+                        NativeMaskedSdpaStrides::from_view(ov),
+                        acc_self,
+                    )
+                } else {
+                    (std::ptr::null_mut(), NativeMaskedSdpaStrides::zero(), 0)
+                };
+                let (dk_ptr, sdk, acc_dk) = if *operand == 1 {
+                    let ov = outv.unwrap();
+                    (
+                        // SAFETY: validated view offset lies within device tensor output.
+                        unsafe { offset_mut_ptr(output.0.raw_write(), ov.offset, dtype) },
+                        NativeMaskedSdpaStrides::from_view(ov),
+                        acc_self,
+                    )
+                } else if has_dk {
+                    (dk_cache.as_mut().unwrap().raw_write(), kv_dense, 0)
+                } else {
+                    (std::ptr::null_mut(), NativeMaskedSdpaStrides::zero(), 0)
+                };
+                let (dv_ptr, sdv, acc_dv) = if *operand == 2 {
+                    let ov = outv.unwrap();
+                    (
+                        // SAFETY: validated view offset lies within device tensor output.
+                        unsafe { offset_mut_ptr(output.0.raw_write(), ov.offset, dtype) },
+                        NativeMaskedSdpaStrides::from_view(ov),
+                        acc_self,
+                    )
+                } else if has_dv {
+                    (dv_cache.as_mut().unwrap().raw_write(), kv_dense, 0)
+                } else {
+                    (std::ptr::null_mut(), NativeMaskedSdpaStrides::zero(), 0)
+                };
+                let (dbias_ptr, acc_dbias) = if *operand == 3 {
+                    (output.0.raw_write(), acc_self)
+                } else if has_dbias {
+                    (dbias_cache.as_mut().unwrap().raw_write(), 0)
+                } else {
+                    (std::ptr::null_mut(), 0)
+                };
+
+                // SAFETY: validated session ownership, dtypes, distinct output/cache buffers, pinned O, and preallocated scratch.
+                check(unsafe {
+                    fa_cuda_sdpa_masked_bwd(
+                        cuda.session.ptr(),
+                        dt_code,
+                        spec.batch() as u64,
+                        spec.num_heads() as u64,
+                        spec.num_kv_heads() as u64,
+                        spec.seq_q() as u64,
+                        spec.seq_k() as u64,
+                        spec.head_dim() as u64,
+                        spec.scale(),
+                        mask_desc,
+                        allow_nondet,
+                        offset_const_ptr(qt.raw_read(), qv.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*qv),
+                        offset_const_ptr(kt.raw_read(), kv.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*kv),
+                        v_ptr,
+                        sv,
+                        o_ptr,
+                        so,
+                        offset_const_ptr(upstream.0.raw_read(), dyv.offset, dtype),
+                        NativeMaskedSdpaStrides::from_view(*dyv),
+                        lse_ptr,
+                        1,
+                        d_row_ptr,
+                        dq_accum_ptr,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        dbias_accum_ptr,
+                        std::ptr::null_mut(),
+                        0,
+                        dq_ptr,
+                        sdq,
+                        dk_ptr,
+                        sdk,
+                        dv_ptr,
+                        sdv,
+                        dbias_ptr,
+                        acc_dq,
+                        acc_dk,
+                        acc_dv,
+                        acc_dbias,
+                    )
+                })
+            }
             TypedBackward::Promoted(p) => {
-                for k in 0..3 {
+                for k in 0..4 {
                     if let (Some((t, l)), Some(cast), Some(buf), Some(cl)) = (
                         inputs[k],
                         p.input_casts[k].as_ref(),
@@ -5061,6 +5746,7 @@ impl Backend for TypedGpu {
                     p.input_bufs[0].as_ref().zip(p.input_layouts[0].as_ref()),
                     p.input_bufs[1].as_ref().zip(p.input_layouts[1].as_ref()),
                     p.input_bufs[2].as_ref().zip(p.input_layouts[2].as_ref()),
+                    p.input_bufs[3].as_ref().zip(p.input_layouts[3].as_ref()),
                 ];
                 self.gpu.backward(
                     &mut p.inner,
@@ -5079,7 +5765,7 @@ impl Backend for TypedGpu {
     fn backward_inplace(
         &self,
         plan: &mut TypedBackward,
-        inputs: [Option<(&DeviceTypedTensor, &Layout)>; 3],
+        inputs: [Option<(&DeviceTypedTensor, &Layout)>; 4],
         grad: (&mut DeviceTypedTensor, &Layout),
     ) -> Result<bool> {
         let TypedBackward::HalfUnary {
@@ -5143,7 +5829,7 @@ impl Backend for TypedGpu {
         &self,
         plan0: &mut TypedBackward,
         plan1: &mut TypedBackward,
-        inputs: [Option<Read<'_, DeviceTypedTensor>>; 3],
+        inputs: [Option<Read<'_, DeviceTypedTensor>>; 4],
         grad0: Write<'_, DeviceTypedTensor>,
         out1: (Write<'_, DeviceTypedTensor>, GradientMode),
     ) -> Result<bool> {
@@ -5298,7 +5984,9 @@ impl Backend for TypedGpu {
             | TypedForward::HalfUnary { .. }
             | TypedForward::HalfBinary { .. }
             | TypedForward::HalfSwiGlu { .. }
-            | TypedForward::HalfBiasSilu { .. } => 0,
+            | TypedForward::HalfBiasSilu { .. }
+            | TypedForward::TypedRope(_)
+            | TypedForward::MaskedSdpa { .. } => 0,
             TypedForward::HalfSquareReduce { .. } => GRAPH_RES_REDUCE_SCRATCH,
             _ => GRAPH_RES_SERIAL,
         }
@@ -5325,7 +6013,8 @@ impl Backend for TypedGpu {
             | TypedBackward::HalfUnary { .. }
             | TypedBackward::HalfBinary { .. }
             | TypedBackward::HalfSwiGluBwd { .. }
-            | TypedBackward::HalfSquareReduceBwd { .. } => 0,
+            | TypedBackward::HalfSquareReduceBwd { .. }
+            | TypedBackward::TypedRope { .. } => 0,
             TypedBackward::HalfAddBiasBwd { inner_stride, .. } => {
                 if *inner_stride == 1 {
                     GRAPH_RES_REDUCE_SCRATCH
@@ -5370,7 +6059,7 @@ impl Backend for TypedGpu {
         &self,
         plan0: &mut TypedBackward,
         plan1: &mut TypedBackward,
-        inputs: [Option<Read<'_, DeviceTypedTensor>>; 3],
+        inputs: [Option<Read<'_, DeviceTypedTensor>>; 4],
         upstream: Read<'_, DeviceTypedTensor>,
         out0: (Write<'_, DeviceTypedTensor>, GradientMode),
         out1: (Write<'_, DeviceTypedTensor>, GradientMode),
@@ -5773,7 +6462,7 @@ fn fuse_residual_rmsnorm(core: &mut Core<TypedGpu>, limit: usize) -> Result<()> 
                     },
                 ) if *dt0 == *dt1
                     && *len == rows.saturating_mul(*cols)
-                    && parts.steps[idx + 1].inputs == [Some(h), None, None]
+                    && parts.steps[idx + 1].inputs == [Some(h), None, None, None]
                     && parts.steps[idx].extra_output.is_none()
                     && parts.steps[idx + 1].extra_output.is_none() =>
                 {
@@ -5832,17 +6521,17 @@ fn fuse_residual_rmsnorm(core: &mut Core<TypedGpu>, limit: usize) -> Result<()> 
                 .saturating_add(n_def.layout.shape().len() * n_def.dtype.byte_size());
         }
         let residual_owner = parts.owners[h].as_ref().unwrap().clone();
-        parts.steps[idx].inputs = [None, None, None];
+        parts.steps[idx].inputs = [None, None, None, None];
         parts.steps[idx].forward = TypedForward::NoOp;
-        parts.steps[idx].dependencies = [false; 3];
-        parts.steps[idx].saved = [None, None, None];
+        parts.steps[idx].dependencies = [false; 4];
+        parts.steps[idx].saved = [None, None, None, None];
 
         let has_bwd = !parts.steps[idx + 1].edges.is_empty();
-        parts.steps[idx + 1].inputs = [Some(a), Some(b), None];
+        parts.steps[idx + 1].inputs = [Some(a), Some(b), None, None];
         parts.steps[idx + 1].extra_output = Some(h);
         parts.steps[idx + 1].save_extra = has_bwd;
-        parts.steps[idx + 1].dependencies = [false; 3];
-        parts.steps[idx + 1].saved = [None, None, None];
+        parts.steps[idx + 1].dependencies = [false; 4];
+        parts.steps[idx + 1].saved = [None, None, None, None];
         parts.steps[idx + 1].forward = TypedForward::HalfResidualRmsNorm {
             cuda: cuda.clone(),
             dtype,
@@ -5855,7 +6544,7 @@ fn fuse_residual_rmsnorm(core: &mut Core<TypedGpu>, limit: usize) -> Result<()> 
         if let Some(edge) = parts.steps[idx + 1].edges.first_mut() {
             if let TypedBackward::HalfNorm { x_slot, .. } = &mut edge.plan {
                 *x_slot = 2;
-                edge.dependencies = [false, false, true];
+                edge.dependencies = [false, false, true, false];
             }
         }
     }
@@ -6006,19 +6695,19 @@ fn fuse_ste_pass(core: &mut Core<TypedGpu>, limit: usize, elided: &mut Vec<usize
         if diff_unique && !diff_recycled {
             parts.resources.activation_bytes -= diff_bytes;
         }
-        parts.steps[idx].inputs = [None, None, None];
+        parts.steps[idx].inputs = [None, None, None, None];
         parts.steps[idx].forward = TypedForward::NoOp;
-        parts.steps[idx].dependencies = [false; 3];
-        parts.steps[idx].saved = [None, None, None];
+        parts.steps[idx].dependencies = [false; 4];
+        parts.steps[idx].saved = [None, None, None, None];
 
-        parts.steps[idx + 1].inputs = [Some(ze_in), Some(zq), None];
+        parts.steps[idx + 1].inputs = [Some(ze_in), Some(zq), None, None];
         parts.steps[idx + 1].forward = TypedForward::HalfStePass {
             cuda: cuda.clone(),
             dtype,
             len,
         };
-        parts.steps[idx + 1].dependencies = [false; 3];
-        parts.steps[idx + 1].saved = [None, None, None];
+        parts.steps[idx + 1].dependencies = [false; 4];
+        parts.steps[idx + 1].saved = [None, None, None, None];
         if let Some(edge) = parts.steps[idx + 1].edges.first_mut() {
             if let TypedBackward::HalfBinary { operand, .. } = &mut edge.plan {
                 *operand = 0;
@@ -6432,12 +7121,12 @@ fn propagate_conv1d_nlc(core: &mut Core<TypedGpu>, limit: usize) -> Result<()> {
     for item in built {
         let step = &mut parts.steps[item.step_idx];
         if let TypedForward::CudnnTcConv { plan, nlc, .. } = &mut step.forward {
-            *plan = Box::new(item.fwd_plan);
+            **plan = item.fwd_plan;
             *nlc = Some(Rc::clone(&item.aux));
         }
         for (e_idx, b_plan) in item.bwd_plans {
             if let TypedBackward::CudnnTcConv { plan, nlc, .. } = &mut step.edges[e_idx].plan {
-                *plan = Box::new(b_plan);
+                **plan = b_plan;
                 *nlc = Some(Rc::clone(&item.aux));
             }
         }
@@ -6665,9 +7354,9 @@ fn optimize_half_sdpa_direct(core: &mut Core<TypedGpu>) {
             st.dk_cache = None;
             st.dv_cache = None;
             if !st.has_dq && !st.has_dk && st.has_dv {
-                [true, true, false]
+                [true, true, false, false]
             } else {
-                [true, true, true]
+                [true, true, true, false]
             }
         };
         for e in &mut step.edges {
@@ -6675,7 +7364,7 @@ fn optimize_half_sdpa_direct(core: &mut Core<TypedGpu>) {
                 e.dependencies = if operand == launch_op {
                     launch_deps
                 } else {
-                    [false, false, false]
+                    [false, false, false, false]
                 };
             }
         }
@@ -6991,7 +7680,7 @@ fn fuse_mid_graph_patterns(core: &mut Core<TypedGpu>) -> Result<Vec<usize>> {
                         }
                     }
                     return Ok(Some(PeepholeRewrite {
-                        inputs: [Some(g), Some(u), None],
+                        inputs: [Some(g), Some(u), None, None],
                         elided_forward: TypedForward::NoOp,
                         fused_forward: TypedForward::HalfSwiGlu {
                             cuda: cuda.clone(),
@@ -7079,7 +7768,7 @@ fn fuse_mid_graph_patterns(core: &mut Core<TypedGpu>) -> Result<Vec<usize>> {
                         }
                     }
                     return Ok(Some(PeepholeRewrite {
-                        inputs: [Some(x), Some(b), None],
+                        inputs: [Some(x), Some(b), None, None],
                         elided_forward: TypedForward::NoOp,
                         fused_forward: TypedForward::HalfBiasSilu {
                             cuda: cuda.clone(),

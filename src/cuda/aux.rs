@@ -2,9 +2,120 @@
 
 use super::{Cuda, Session, check, nonnull};
 use crate::{
-    BoolTensor, Complex64, Complex64Tensor, DType, Layout, Result, U32Tensor, error::invalid,
+    BoolTensor, Complex64, Complex64Tensor, DType, Layout, Result, StepControlBlock, U32Tensor,
+    error::invalid,
 };
 use std::{ffi::c_void, mem::size_of, ptr::NonNull, rc::Rc};
+
+unsafe extern "C" {
+    fn fa_cuda_step_ctrl_create(
+        ctx: *mut c_void,
+        dev_out: *mut *mut c_void,
+        pinned_out: *mut *mut c_void,
+    ) -> i32;
+    fn fa_cuda_step_ctrl_update(
+        ctx: *mut c_void,
+        dev: *mut c_void,
+        pinned_host: *mut c_void,
+        src: *const StepControlBlock,
+    ) -> i32;
+    fn fa_cuda_step_ctrl_read(
+        ctx: *mut c_void,
+        dev: *const c_void,
+        dst: *mut StepControlBlock,
+    ) -> i32;
+    fn fa_cuda_step_ctrl_destroy(ctx: *mut c_void, dev: *mut c_void, pinned_host: *mut c_void);
+}
+
+/// Device-resident unified 64-byte `StepControlBlock` with pinned host staging for
+/// zero-sync async updates between captured CUDA Graph replays.
+pub struct DeviceStepControlBlock {
+    session: Rc<Session>,
+    dev_ptr: NonNull<c_void>,
+    pinned_ptr: NonNull<c_void>,
+}
+
+impl DeviceStepControlBlock {
+    /// Asynchronously updates the device control block on the session's active stream.
+    /// Safe to invoke between replays of a captured CUDA Graph without recapture.
+    pub fn update(&mut self, ctrl: &StepControlBlock) -> Result<()> {
+        // SAFETY: live session and valid owned 64B device + pinned staging allocations.
+        check(unsafe {
+            fa_cuda_step_ctrl_update(
+                self.session.ptr(),
+                self.dev_ptr.as_ptr(),
+                self.pinned_ptr.as_ptr(),
+                ctrl as *const StepControlBlock,
+            )
+        })
+    }
+
+    /// Synchronously reads back the current device control block contents to the host.
+    pub fn read(&self) -> Result<StepControlBlock> {
+        let mut out = StepControlBlock::new();
+        // SAFETY: live session and valid owned 64B device allocation.
+        check(unsafe {
+            fa_cuda_step_ctrl_read(
+                self.session.ptr(),
+                self.dev_ptr.as_ptr(),
+                &mut out as *mut StepControlBlock,
+            )
+        })?;
+        Ok(out)
+    }
+
+    pub(crate) fn device_ptr(&self) -> *const StepControlBlock {
+        self.dev_ptr.as_ptr().cast()
+    }
+}
+
+impl Drop for DeviceStepControlBlock {
+    fn drop(&mut self) {
+        // SAFETY: sole owner retaining live CUDA session; native syncs before free.
+        unsafe {
+            fa_cuda_step_ctrl_destroy(
+                self.session.ptr(),
+                self.dev_ptr.as_ptr(),
+                self.pinned_ptr.as_ptr(),
+            );
+        }
+    }
+}
+
+impl Cuda {
+    /// Allocates a zero-initialized 64-byte device `StepControlBlock` with pinned staging.
+    pub fn step_control_block(&self) -> Result<DeviceStepControlBlock> {
+        let mut dev = std::ptr::null_mut();
+        let mut pinned = std::ptr::null_mut();
+        // SAFETY: live session; native allocates and zeroes 64B device + pinned staging.
+        check(unsafe { fa_cuda_step_ctrl_create(self.session.ptr(), &mut dev, &mut pinned) })?;
+        Ok(DeviceStepControlBlock {
+            session: self.session.clone(),
+            dev_ptr: nonnull(dev)?,
+            pinned_ptr: nonnull(pinned)?,
+        })
+    }
+
+    /// Allocates and initializes a device `StepControlBlock` from a host snapshot.
+    pub fn upload_step_control_block(
+        &self,
+        ctrl: &StepControlBlock,
+    ) -> Result<DeviceStepControlBlock> {
+        let mut dev = self.step_control_block()?;
+        dev.update(ctrl)?;
+        Ok(dev)
+    }
+
+    pub(crate) fn owns_step_ctrl(&self, ctrl: &DeviceStepControlBlock) -> Result<()> {
+        if Rc::ptr_eq(&self.session, &ctrl.session) {
+            Ok(())
+        } else {
+            Err(invalid(
+                "DeviceStepControlBlock belongs to another CUDA session",
+            ))
+        }
+    }
+}
 
 macro_rules! define_aux_tensor {
     (

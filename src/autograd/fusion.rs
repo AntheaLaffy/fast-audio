@@ -310,7 +310,7 @@ fn analyze_step_fusion_inner(
     let seed_dtype = graph.values[loss_val_idx].dtype;
     let Kind::Compute {
         operation: Operation::Reduce(loss_spec),
-        inputs: [Some(loss_in_idx), None, None],
+        inputs: [Some(loss_in_idx), None, None, None],
     } = &graph.values[loss_val_idx].kind
     else {
         return None;
@@ -405,7 +405,7 @@ fn analyze_step_fusion_inner(
                 }
                 let src_idx = match graph.values[val_idx].kind {
                     Kind::Compute {
-                        inputs: [Some(s), None, None],
+                        inputs: [Some(s), None, None, None],
                         ..
                     } => s,
                     _ => return None,
