@@ -129,6 +129,7 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
   const [hwFilter, setHwFilter] = useState<string>('all');
   const [precFilter, setPrecFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortMode>('default');
+  const [receiptSort, setReceiptSort] = useState<'newest' | 'id'>('newest');
   const [showDiag, setShowDiag] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [expandedArchiveId, setExpandedArchiveId] = useState<string | null>(null);
@@ -199,6 +200,13 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
       return b.items.length - a.items.length;
     });
   }, [flatCases]);
+
+  const sortedReceipts = useMemo(() => {
+    if (receiptSort === 'id') return receipts;
+    return [...receipts].sort(
+      (a, b) => (b.measuredAtIso ?? b.measuredAt).localeCompare(a.measuredAtIso ?? a.measuredAt) || a.id.localeCompare(b.id),
+    );
+  }, [receiptSort]);
 
   const pointwiseReceipts = useMemo(
     () => receipts.filter(r => r.id.startsWith('pointwise-v2-')),
@@ -503,8 +511,17 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
             </section>
           )}
 
+          <div className="choices" role="group" aria-label={words('Receipt order', '收据排序', 'レシート並び順')[lang]}>
+            <button type="button" aria-pressed={receiptSort === 'newest'} onClick={() => setReceiptSort('newest')}>
+              {words('Newest first', '按最新日期', '新しい順')[lang]}
+            </button>
+            <button type="button" aria-pressed={receiptSort === 'id'} onClick={() => setReceiptSort('id')}>
+              {words('By suite ID', '按套件编号', 'スイート ID 順')[lang]}
+            </button>
+          </div>
+
           <div className="receipt-card-grid">
-            {receipts.map(r => {
+            {sortedReceipts.map(r => {
               const items = r.cases.map(row => getStrongestComparison(row.comparisons));
               const stats = computeStats(items);
               const hasHistory = Boolean(historyMap[r.id]?.length);
