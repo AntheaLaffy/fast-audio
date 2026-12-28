@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  Activity,
   Archive,
   ArrowLeft,
   AudioWaveform,
@@ -44,6 +43,16 @@ const historyMap = bundle.history ?? {};
 type ExplorerMode = 'capability' | 'hardware' | 'receipts';
 type SortMode = 'default' | 'speedup-desc' | 'speedup-asc' | 'latency-asc';
 type ReceiptSortMode = 'newest' | 'id' | 'device' | 'geomean-desc' | 'min-asc' | 'cases-desc';
+type ReceiptSeries = 'all' | 'phase-a' | 'b1' | 'b2' | 'b3' | 'foundation' | 'pointwise';
+
+function receiptSeriesOf(id: string): Exclude<ReceiptSeries, 'all'> {
+  if (/^a[0-6]-/.test(id)) return 'phase-a';
+  if (id.startsWith('b1-')) return 'b1';
+  if (id.startsWith('b2-')) return 'b2';
+  if (id.startsWith('b3-')) return 'b3';
+  if (id.startsWith('foundation-')) return 'foundation';
+  return 'pointwise';
+}
 
 interface FlatCase {
   key: string;
@@ -131,6 +140,8 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
   const [precFilter, setPrecFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortMode>('default');
   const [receiptSort, setReceiptSort] = useState<ReceiptSortMode>('newest');
+  const [receiptSeries, setReceiptSeries] = useState<ReceiptSeries>('all');
+  const [receiptHw, setReceiptHw] = useState<string>('all');
   const [showDiag, setShowDiag] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [expandedArchiveId, setExpandedArchiveId] = useState<string | null>(null);
@@ -210,13 +221,25 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
     return map;
   }, []);
 
-  const sortedReceipts = useMemo(() => {
-    if (receiptSort === 'id') return receipts;
+  const visibleReceipts = useMemo(() => {
+    const filtered = receipts.filter(r => {
+      if (receiptSeries !== 'all' && receiptSeriesOf(r.id) !== receiptSeries) return false;
+      if (receiptHw !== 'all') {
+        const hw = getHardwareGroup(r.device);
+        if (receiptHw === 'gpu' || receiptHw === 'cpu') {
+          if (hw.kind !== receiptHw) return false;
+        } else if (hw.key !== receiptHw) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (receiptSort === 'id') return filtered;
     const byDateDesc = (a: ReceiptRecord, b: ReceiptRecord) =>
       (b.measuredAtIso ?? b.measuredAt).localeCompare(a.measuredAtIso ?? a.measuredAt) || a.id.localeCompare(b.id);
-    if (receiptSort === 'newest') return [...receipts].sort(byDateDesc);
+    if (receiptSort === 'newest') return [...filtered].sort(byDateDesc);
     if (receiptSort === 'device') {
-      return [...receipts].sort((a, b) => {
+      return [...filtered].sort((a, b) => {
         const ha = getHardwareGroup(a.device);
         const hb = getHardwareGroup(b.device);
         if (ha.kind !== hb.kind) return ha.kind === 'gpu' ? -1 : 1;
@@ -224,13 +247,13 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
       });
     }
     if (receiptSort === 'geomean-desc') {
-      return [...receipts].sort((a, b) => (receiptStatsMap.get(b.id)?.geo ?? 0) - (receiptStatsMap.get(a.id)?.geo ?? 0) || a.id.localeCompare(b.id));
+      return [...filtered].sort((a, b) => (receiptStatsMap.get(b.id)?.geo ?? 0) - (receiptStatsMap.get(a.id)?.geo ?? 0) || a.id.localeCompare(b.id));
     }
     if (receiptSort === 'min-asc') {
-      return [...receipts].sort((a, b) => (receiptStatsMap.get(a.id)?.min ?? 99) - (receiptStatsMap.get(b.id)?.min ?? 99) || a.id.localeCompare(b.id));
+      return [...filtered].sort((a, b) => (receiptStatsMap.get(a.id)?.min ?? 99) - (receiptStatsMap.get(b.id)?.min ?? 99) || a.id.localeCompare(b.id));
     }
-    return [...receipts].sort((a, b) => b.cases.length - a.cases.length || byDateDesc(a, b));
-  }, [receiptSort, receiptStatsMap]);
+    return [...filtered].sort((a, b) => b.cases.length - a.cases.length || byDateDesc(a, b));
+  }, [receiptSort, receiptSeries, receiptHw, receiptStatsMap]);
 
   const pointwiseReceipts = useMemo(
     () => receipts.filter(r => r.id.startsWith('pointwise-v2-')),
@@ -503,55 +526,91 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
         </div>
       )}
 
-      {/* VIEW 3: All Receipts Directory + Physical Calibration Ceiling */}
+      {/* VIEW 3: All Receipts Directory */}
       {!isDrilledIn && mode === 'receipts' && (
         <div className="receipts-directory">
-          {deviceCeilings.length > 0 && (
-            <section className="ceiling-bar">
-              <div className="ceiling-head">
-                <Activity size={16} />
-                <div>
-                  <h3>{words('Measured memory-bandwidth ceilings', '硬件物理带宽标尺（memcpy 校准）', '実測メモリ帯域の上限（memcpy 校正）')[lang]}</h3>
-                  <p className="chart-note">
-                    {words(
-                      'Not scored as wins or losses—these anchor how close memory-bound operators get to hardware limits.',
-                      '校准项不计入胜负成绩单，专门用来衡量访存型算子离物理带宽极限有多近。',
-                      '勝敗には含めず、メモリ律速の演算が物理上限にどれだけ迫るかを測る基準です。',
-                    )[lang]}
-                  </p>
-                </div>
-              </div>
-              <div className="ceiling-list">
-                {deviceCeilings.map(([key, info]) => (
-                  <div key={key} className="ceiling-item">
-                    <span>{info.label}</span>
-                    <b>{info.gbps >= 100 ? info.gbps.toFixed(0) : info.gbps.toFixed(1)} GB/s</b>
-                    <i aria-hidden="true">
-                      <em style={{ width: `${Math.max(4, (info.gbps / deviceCeilings[0][1].gbps) * 100)}%` }} />
-                    </i>
-                  </div>
+          <div className="receipt-filter-panel">
+            <div className="receipt-filter-row">
+              <span className="receipt-filter-label">{words('Suite', '套件', 'スイート')[lang]}</span>
+              <div className="choices" role="group" aria-label={words('Filter by suite', '按套件筛选', 'スイートで絞り込み')[lang]}>
+                {([
+                  ['all', words('All', '全部', 'すべて')],
+                  ['phase-a', words('A0–A6 Mixed Precision', 'A0–A6 混合精度', 'A0–A6 混合精度')],
+                  ['b1', words('B1 Complex64', 'B1 复数', 'B1 Complex64')],
+                  ['b2', words('B2 Indexing', 'B2 索引', 'B2 索引')],
+                  ['b3', words('B3 Masks & RoPE', 'B3 掩码与 RoPE', 'B3 マスク・RoPE')],
+                  ['foundation', words('Foundation FP32', 'Foundation FP32', 'Foundation FP32')],
+                  ['pointwise', words('Pointwise v2', 'Pointwise v2', 'Pointwise v2')],
+                ] as const).map(([key, label]) => (
+                  <button key={key} type="button" aria-pressed={receiptSeries === key} onClick={() => setReceiptSeries(key)}>
+                    {label[lang]}
+                  </button>
                 ))}
               </div>
-            </section>
-          )}
+            </div>
 
-          <div className="choices" role="group" aria-label={words('Receipt order', '收据排序', 'レシート並び順')[lang]}>
-            {([
-              ['newest', words('Newest first', '按最新日期', '新しい順')],
-              ['id', words('By suite ID', '按套件编号', 'スイート ID 順')],
-              ['device', words('By hardware', '按硬件归类', '機器別')],
-              ['geomean-desc', words('Highest geomean', '均值从高到低', '幾何平均が高い順')],
-              ['min-asc', words('Lowest floor (audit)', '最低项审计', '最小値から監査')],
-              ['cases-desc', words('Most cases', '用例数从多到少', 'ケース数が多い順')],
-            ] as const).map(([key, label]) => (
-              <button key={key} type="button" aria-pressed={receiptSort === key} onClick={() => setReceiptSort(key)}>
-                {label[lang]}
-              </button>
-            ))}
+            <div className="receipt-filter-row">
+              <span className="receipt-filter-label">{words('Hardware', '硬件', '機器')[lang]}</span>
+              <div className="choices" role="group" aria-label={words('Filter by hardware', '按硬件筛选', '機器で絞り込み')[lang]}>
+                <button type="button" aria-pressed={receiptHw === 'all'} onClick={() => setReceiptHw('all')}>
+                  {words('All', '全部', 'すべて')[lang]}
+                </button>
+                <button type="button" aria-pressed={receiptHw === 'gpu'} onClick={() => setReceiptHw('gpu')}>
+                  GPU
+                </button>
+                <button type="button" aria-pressed={receiptHw === 'cpu'} onClick={() => setReceiptHw('cpu')}>
+                  CPU
+                </button>
+                {allHardware.map(hw => (
+                  <button key={hw.key} type="button" aria-pressed={receiptHw === hw.key} onClick={() => setReceiptHw(hw.key)}>
+                    {hw.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="receipt-filter-row">
+              <span className="receipt-filter-label">{words('Sort', '排序', '並び替え')[lang]}</span>
+              <div className="choices" role="group" aria-label={words('Receipt order', '收据排序', 'レシート並び順')[lang]}>
+                {([
+                  ['newest', words('Newest first', '按最新日期', '新しい順')],
+                  ['id', words('By suite ID', '按套件编号', 'スイート ID 順')],
+                  ['device', words('By hardware', '按硬件归类', '機器別')],
+                  ['geomean-desc', words('Highest geomean', '均值从高到低', '幾何平均が高い順')],
+                  ['min-asc', words('Lowest floor (audit)', '最低项审计', '最小値から監査')],
+                  ['cases-desc', words('Most cases', '用例数从多到少', 'ケース数が多い順')],
+                ] as const).map(([key, label]) => (
+                  <button key={key} type="button" aria-pressed={receiptSort === key} onClick={() => setReceiptSort(key)}>
+                    {label[lang]}
+                  </button>
+                ))}
+              </div>
+              <div className="receipt-filter-status">
+                <span>
+                  {words(
+                    `Showing ${visibleReceipts.length} / ${receipts.length}`,
+                    `显示 ${visibleReceipts.length} / ${receipts.length} 份`,
+                    `${visibleReceipts.length} / ${receipts.length} 件`,
+                  )[lang]}
+                </span>
+                {(receiptSeries !== 'all' || receiptHw !== 'all') && (
+                  <button
+                    type="button"
+                    className="receipt-reset-btn"
+                    onClick={() => {
+                      setReceiptSeries('all');
+                      setReceiptHw('all');
+                    }}
+                  >
+                    {words('Reset', '重置', 'リセット')[lang]}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="receipt-card-grid">
-            {sortedReceipts.map(r => {
+            {visibleReceipts.map(r => {
               const stats = receiptStatsMap.get(r.id)!;
               const hasHistory = Boolean(historyMap[r.id]?.length);
               return (
@@ -600,6 +659,11 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
               );
             })}
           </div>
+          {visibleReceipts.length === 0 && (
+            <p className="empty">
+              {words('No receipts match the current filter.', '当前筛选条件下没有匹配的收据。', '現在の条件に一致するレシートがありません。')[lang]}
+            </p>
+          )}
         </div>
       )}
 
