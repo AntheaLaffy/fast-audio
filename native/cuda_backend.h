@@ -8,6 +8,20 @@
 static constexpr size_t FA_CUDA_REDUCE_SCRATCH_GROUPS = 32;
 static constexpr size_t FA_CUDA_BLAS_WORKSPACE_BYTES = 32 * 1024 * 1024;
 
+// Unified 64-byte Step Control Block matching Rust `StepControlBlock` (`src/step_ctrl.rs`).
+struct alignas(64) FaStepControlBlock {
+    int32_t pos_offset;
+    int32_t kv_len;
+    int32_t active_batch;
+    int32_t active_tokens;
+    int32_t num_segments;
+    int32_t pad_sentinel;
+    uint64_t step;
+    uint64_t reserved[4];
+};
+static_assert(sizeof(FaStepControlBlock) == 64 && alignof(FaStepControlBlock) == 64,
+              "FaStepControlBlock ABI mismatch");
+
 // Shared device control block for CUDA-Graph-safe dynamic-LR AdamW (FP32 and BF16 master-weight).
 struct AdamwDeviceCtrl {
     uint64_t step;

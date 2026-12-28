@@ -5,12 +5,13 @@ pub use adjoint::ViewBackward;
 mod aux;
 pub use aux::{
     DeviceBoolTensor, DeviceBoolView, DeviceBoolViewMut, DeviceComplex64Tensor,
-    DeviceComplex64View, DeviceComplex64ViewMut, DeviceU32Tensor, DeviceU32View, DeviceU32ViewMut,
+    DeviceComplex64View, DeviceComplex64ViewMut, DeviceStepControlBlock, DeviceU32Tensor,
+    DeviceU32View, DeviceU32ViewMut,
 };
 mod audio_ops;
 pub use audio_ops::{
     CrossEntropyBackward, CrossEntropyPlan, DropoutBackward, DropoutPlan, EmbeddingBackward,
-    EmbeddingPlan, RopeBackward, RopePlan,
+    EmbeddingPlan, RopeBackward, RopePlan, TypedRopeBackward, TypedRopePlan,
 };
 mod mixed;
 pub use mixed::{
@@ -45,6 +46,8 @@ mod bmm;
 pub use bmm::{BatchedMatmulBackward, BatchedMatmulPlan};
 mod sdpa;
 pub use sdpa::{SdpaBackward, SdpaPlan};
+mod sdpa_masked;
+pub use sdpa_masked::{MaskedSdpaBackward, MaskedSdpaPlan};
 mod norm;
 pub use crate::optim::CudaAdamW as AdamW;
 pub use norm::{NormBackward, NormPlan};

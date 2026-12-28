@@ -1,7 +1,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use crate::{
-    Error, GradientMode, Layout, Result, Shape, TensorView, TensorViewMut, error::invalid,
+    DType, Error, GradientMode, Layout, Result, Shape, TensorView, TensorViewMut, error::invalid,
 };
 
 /// Which input operand of `Sdpa` a local VJP differentiates with respect to.
@@ -11,6 +11,46 @@ pub enum SdpaOperand {
     Query = 0,
     Key = 1,
     Value = 2,
+    Bias = 3,
+}
+
+/// Explicit attention mask policy for `SdpaSpec`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SdpaMask {
+    /// Unmasked dense attention.
+    #[default]
+    None,
+    /// Lower-triangular causal mask (`j <= i`).
+    Causal,
+    /// Block-skipping sliding-window attention (`i - left <= j <= i + right`; `right: None` = unbounded).
+    SlidingWindow { left: usize, right: Option<usize> },
+    /// Block-skipping streaming chunk attention: query in chunk `c_q = i / chunk_size` attends
+    /// to keys in chunks `c_q.saturating_sub(left_chunks) ..= c_q` (and `j <= i` if `causal_in_chunk`).
+    StreamingChunk {
+        chunk_size: usize,
+        left_chunks: usize,
+        causal_in_chunk: bool,
+    },
+    /// Block-diagonal Sequence Packing driven by 1D `cu_seqlens` (`U32`/`I64`, length `max_segments + 1`).
+    /// Padded tail tokens `t >= T_active` early-return with zero output and zero gradient.
+    PackedCuSeqlens {
+        max_segments: usize,
+        is_causal: bool,
+        window_left: Option<usize>,
+    },
+    /// Explicit boolean mask (`true` = attend, `false` = mask out) of shape `[T_q, T_k]`
+    /// or broadcastable `[mask_batch, mask_heads, T_q, T_k]`.
+    BoolMask {
+        mask_batch: usize,
+        mask_heads: usize,
+    },
+    /// Explicit floating-point additive bias (`F32`, `Bf16`, or `F16`) of shape `[T_q, T_k]`
+    /// or broadcastable `[mask_batch, mask_heads, T_q, T_k]`.
+    AdditiveBias {
+        mask_batch: usize,
+        mask_heads: usize,
+        bias_dtype: DType,
+    },
 }
 
 /// Validated geometry and scale/mask policy for Scaled Dot-Product Attention (MHA & GQA).
@@ -24,6 +64,7 @@ pub struct SdpaSpec {
     head_dim: usize,
     scale_bits: u32,
     is_causal: bool,
+    mask: SdpaMask,
 }
 
 impl SdpaSpec {
@@ -37,6 +78,34 @@ impl SdpaSpec {
         head_dim: usize,
         scale: Option<f32>,
         is_causal: bool,
+    ) -> Result<Self> {
+        let mask = if is_causal {
+            SdpaMask::Causal
+        } else {
+            SdpaMask::None
+        };
+        Self::new_masked(
+            batch,
+            num_heads,
+            num_kv_heads,
+            seq_q,
+            seq_k,
+            head_dim,
+            scale,
+            mask,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_masked(
+        batch: usize,
+        num_heads: usize,
+        num_kv_heads: usize,
+        seq_q: usize,
+        seq_k: usize,
+        head_dim: usize,
+        scale: Option<f32>,
+        mask: SdpaMask,
     ) -> Result<Self> {
         if head_dim == 0 && batch > 0 && num_heads > 0 && seq_q > 0 {
             return Err(invalid("sdpa head_dim must be positive"));
@@ -63,6 +132,57 @@ impl SdpaSpec {
         if !s.is_finite() || s <= 0.0 {
             return Err(invalid("sdpa scale must be finite and positive"));
         }
+        match mask {
+            SdpaMask::None | SdpaMask::Causal | SdpaMask::SlidingWindow { .. } => {}
+            SdpaMask::StreamingChunk { chunk_size, .. } => {
+                if chunk_size == 0 {
+                    return Err(invalid("sdpa StreamingChunk chunk_size must be positive"));
+                }
+            }
+            SdpaMask::PackedCuSeqlens { max_segments, .. } => {
+                if max_segments == 0 {
+                    return Err(invalid(
+                        "sdpa PackedCuSeqlens max_segments must be positive",
+                    ));
+                }
+                if batch != 1 {
+                    return Err(invalid("sdpa PackedCuSeqlens requires batch == 1"));
+                }
+                if seq_q != seq_k {
+                    return Err(invalid("sdpa PackedCuSeqlens requires seq_q == seq_k"));
+                }
+            }
+            SdpaMask::BoolMask {
+                mask_batch,
+                mask_heads,
+            } => {
+                if (mask_batch != 1 && mask_batch != batch)
+                    || (mask_heads != 1 && mask_heads != num_heads)
+                {
+                    return Err(invalid(
+                        "sdpa BoolMask batch/head dims must be 1 or match Q",
+                    ));
+                }
+            }
+            SdpaMask::AdditiveBias {
+                mask_batch,
+                mask_heads,
+                bias_dtype,
+            } => {
+                if !bias_dtype.is_float() {
+                    return Err(invalid(
+                        "sdpa AdditiveBias requires floating-point bias dtype",
+                    ));
+                }
+                if (mask_batch != 1 && mask_batch != batch)
+                    || (mask_heads != 1 && mask_heads != num_heads)
+                {
+                    return Err(invalid(
+                        "sdpa AdditiveBias batch/head dims must be 1 or match Q",
+                    ));
+                }
+            }
+        }
         // Validate shapes don't overflow
         let _ = Shape::new([batch, num_heads, seq_q, head_dim])?;
         let _ = Shape::new([batch, num_kv_heads, seq_k, head_dim])?;
@@ -74,7 +194,8 @@ impl SdpaSpec {
             seq_k,
             head_dim,
             scale_bits: s.to_bits(),
-            is_causal,
+            is_causal: matches!(mask, SdpaMask::Causal),
+            mask,
         })
     }
 
@@ -101,6 +222,28 @@ impl SdpaSpec {
     }
     pub fn is_causal(&self) -> bool {
         self.is_causal
+    }
+    pub fn mask(&self) -> SdpaMask {
+        self.mask
+    }
+    pub fn is_standard_mask(&self) -> bool {
+        matches!(self.mask, SdpaMask::None | SdpaMask::Causal)
+    }
+    pub fn requires_mask_input(&self) -> bool {
+        matches!(
+            self.mask,
+            SdpaMask::PackedCuSeqlens { .. }
+                | SdpaMask::BoolMask { .. }
+                | SdpaMask::AdditiveBias { .. }
+        )
+    }
+    pub fn is_block_sparse(&self) -> bool {
+        matches!(
+            self.mask,
+            SdpaMask::SlidingWindow { .. }
+                | SdpaMask::StreamingChunk { .. }
+                | SdpaMask::PackedCuSeqlens { .. }
+        )
     }
     pub fn query_shape(&self) -> Shape {
         Shape::new([self.batch, self.num_heads, self.seq_q, self.head_dim]).unwrap()
@@ -1097,6 +1240,11 @@ impl SdpaBackward {
         let target_shape = match operand {
             SdpaOperand::Query => &qs,
             SdpaOperand::Key | SdpaOperand::Value => &kvs,
+            SdpaOperand::Bias => {
+                return Err(invalid(
+                    "SdpaBackward does not support Bias operand; use MaskedSdpaBackward",
+                ));
+            }
         };
         let outv = SdpaView4::new(output, target_shape, true)?;
         Ok(Self {
@@ -1125,6 +1273,7 @@ impl SdpaBackward {
         match self.operand {
             SdpaOperand::Query | SdpaOperand::Key => [true, true, true],
             SdpaOperand::Value => [true, true, false],
+            SdpaOperand::Bias => [true, true, true],
         }
     }
     pub fn workspace_bytes(&self) -> usize {
@@ -1207,6 +1356,7 @@ impl SdpaBackward {
                         }
                     }
                 }
+                SdpaOperand::Bias => unreachable!(),
             }
         }
 
@@ -1221,6 +1371,7 @@ impl SdpaBackward {
             let target_seq = match self.operand {
                 SdpaOperand::Query => s.seq_q,
                 SdpaOperand::Key | SdpaOperand::Value => s.seq_k,
+                SdpaOperand::Bias => unreachable!(),
             };
             let v_ld_opt = if self.operand == SdpaOperand::Value {
                 Some(d.max(1) as i32)
@@ -1423,7 +1574,9 @@ impl SdpaBackward {
                                                         1,
                                                     );
                                                 }
-                                                SdpaOperand::Query => unreachable!(),
+                                                SdpaOperand::Query | SdpaOperand::Bias => {
+                                                    unreachable!()
+                                                }
                                             }
                                         }
                                         cursor += tile_len;
@@ -1610,6 +1763,7 @@ impl SdpaBackward {
                                                 1,
                                             );
                                         }
+                                        SdpaOperand::Bias => unreachable!(),
                                     }
                                 }
                                 i0 += br;
@@ -1855,6 +2009,7 @@ impl SdpaBackward {
                                                 1,
                                             );
                                         }
+                                        SdpaOperand::Bias => unreachable!(),
                                     }
                                 }
                                 j0 += bc;
@@ -2006,6 +2161,7 @@ impl SdpaBackward {
                                     }
                                 }
                             }
+                            SdpaOperand::Bias => unreachable!(),
                         }
                         continue;
                     }
@@ -2197,6 +2353,7 @@ impl SdpaBackward {
                                     }
                                 }
                             }
+                            SdpaOperand::Bias => unreachable!(),
                         }
                         j0 += n;
                     }

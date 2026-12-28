@@ -24,15 +24,42 @@ use crate::{
     error::invalid,
     f16_to_f32, f32_to_bf16, f32_to_f16,
 };
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-pub(crate) struct TypedHost(pub Host);
+pub(crate) struct CpuMaskedSdpaState {
+    spec: crate::SdpaSpec,
+    dtype: DType,
+    qv: crate::sdpa::SdpaView4,
+    kv: crate::sdpa::SdpaView4,
+    vv: crate::sdpa::SdpaView4,
+    launch_operand: Option<usize>,
+    has_dq: bool,
+    has_dk: bool,
+    has_dv: bool,
+    has_dbias: bool,
+    lse: Option<Vec<f32>>,
+    o_f32: Option<Vec<f32>>,
+    dk_cache: Option<(TypedTensor, Layout)>,
+    dv_cache: Option<(TypedTensor, Layout)>,
+    dbias_cache: Option<(TypedTensor, Layout, usize, usize)>,
+}
+
+pub(crate) struct TypedHost {
+    pub(crate) host: Host,
+    last_masked_sdpa: RefCell<Option<Rc<RefCell<CpuMaskedSdpaState>>>>,
+}
 
 impl TypedHost {
+    fn new(cpu: Cpu) -> Self {
+        Self {
+            host: Host(cpu),
+            last_masked_sdpa: RefCell::new(None),
+        }
+    }
     #[cfg(all(feature = "onednn", feature = "mkl"))]
     #[inline]
     fn onednn_threads(&self) -> Option<u16> {
-        match self.0.0 {
+        match self.host.0 {
             Cpu::Mkl { threads } => Some(threads.get()),
             Cpu::Reference => None,
         }
@@ -41,9 +68,9 @@ impl TypedHost {
 
 pub(crate) struct PromotedForward {
     inner: F32Forward,
-    input_casts: [Option<cpu::CastPlan>; 3],
-    input_bufs: [Option<Tensor>; 3],
-    input_layouts: [Option<Layout>; 3],
+    input_casts: [Option<cpu::CastPlan>; 4],
+    input_bufs: [Option<Tensor>; 4],
+    input_layouts: [Option<Layout>; 4],
     out_buf: Tensor,
     out_layout: Layout,
     out_cast: cpu::CastPlan,
@@ -92,7 +119,7 @@ pub(crate) struct OneDnnBf16ConvForward {
 #[cfg(all(feature = "onednn", feature = "mkl"))]
 pub(crate) struct OneDnnBf16ConvBackward {
     conv: OneDnnBf16Conv,
-    deps: [bool; 3],
+    deps: [bool; 4],
     operand: usize,
     acc_scratch: Bf16Tensor,
 }
@@ -101,7 +128,7 @@ pub(crate) struct OneDnnBf16ConvBackward {
 pub(crate) struct OneDnnBf16MatmulBackward {
     plan_ow: Bf16Matmul,
     plan_acc: Bf16Matmul,
-    deps: [bool; 3],
+    deps: [bool; 4],
     operand: usize,
     perm_layout: Layout,
     expected_dep: Layout,
@@ -119,6 +146,11 @@ pub(crate) enum TypedForward {
     IndexSelect(Box<cpu::IndexSelectPlan>),
     Gather(Box<cpu::GatherPlan>),
     ScatterAdd(Box<cpu::ScatterAddPlan>),
+    TypedRope(Box<cpu::TypedRopePlan>),
+    MaskedSdpa {
+        plan: Box<cpu::MaskedSdpaPlan>,
+        state: Rc<RefCell<CpuMaskedSdpaState>>,
+    },
     Norm16 {
         spec: NormSpec,
         dtype: DType,
@@ -148,10 +180,10 @@ pub(crate) enum TypedForward {
 
 pub(crate) struct PromotedBackward {
     inner: F32Backward,
-    deps: [bool; 3],
-    input_casts: [Option<cpu::CastPlan>; 3],
-    input_bufs: [Option<Tensor>; 3],
-    input_layouts: [Option<Layout>; 3],
+    deps: [bool; 4],
+    input_casts: [Option<cpu::CastPlan>; 4],
+    input_bufs: [Option<Tensor>; 4],
+    input_layouts: [Option<Layout>; 4],
     upstream_cast: Option<cpu::CastPlan>,
     upstream_buf: Option<Tensor>,
     upstream_layout: Layout,
@@ -170,6 +202,15 @@ pub(crate) enum TypedBackward {
     IndexSelect(Box<cpu::IndexSelectBackward>),
     Gather(Box<cpu::GatherBackward>),
     ScatterAdd(Box<cpu::ScatterAddBackward>),
+    TypedRope(Box<cpu::TypedRopeBackward>),
+    MaskedSdpa {
+        state: Rc<RefCell<CpuMaskedSdpaState>>,
+        operand: usize,
+        dyv: crate::sdpa::SdpaView4,
+        outv: Option<crate::sdpa::SdpaView4>,
+        bias_dims: Option<(usize, usize)>,
+        cache_copy: Option<Box<cpu::CastBackward>>,
+    },
     Norm16 {
         spec: NormSpec,
         dtype: DType,
@@ -423,7 +464,7 @@ fn transpose_last2(layout: &Layout) -> Result<Layout> {
 #[cfg(all(feature = "onednn", feature = "mkl"))]
 fn try_onednn_bf16_forward(
     op: &Operation,
-    inputs: [Option<(&Layout, DType)>; 3],
+    inputs: [Option<(&Layout, DType)>; 4],
     output: (&Layout, DType),
     threads: u16,
 ) -> Result<Option<TypedForward>> {
@@ -527,7 +568,7 @@ fn try_onednn_bf16_forward(
 fn try_onednn_bf16_backward(
     op: &Operation,
     operand: usize,
-    inputs: [Option<(&Layout, DType)>; 3],
+    inputs: [Option<(&Layout, DType)>; 4],
     upstream: (&Layout, DType),
     output: (&Layout, DType),
     threads: u16,
@@ -554,7 +595,7 @@ fn try_onednn_bf16_backward(
             let (deps, expected_dep, perm_layout, left_l, right_l) = if operand == 0 {
                 let bt = transpose_last2(bl)?;
                 (
-                    [false, true, false],
+                    [false, true, false, false],
                     bl.clone(),
                     bt.clone(),
                     upstream.0.clone(),
@@ -563,7 +604,7 @@ fn try_onednn_bf16_backward(
             } else {
                 let at = transpose_last2(al)?;
                 (
-                    [true, false, false],
+                    [true, false, false, false],
                     al.clone(),
                     at.clone(),
                     at,
@@ -632,9 +673,9 @@ fn try_onednn_bf16_backward(
                 return Ok(None);
             }
             let (kind, deps) = if operand == 0 {
-                (TrainConvKind::BackwardData, [false, true, false])
+                (TrainConvKind::BackwardData, [false, true, false, false])
             } else {
-                (TrainConvKind::BackwardWeights, [true, false, false])
+                (TrainConvKind::BackwardWeights, [true, false, false, false])
             };
             let Some(conv) = Bf16Conv1d::try_new_conv(spec, kind, false, threads)? else {
                 return Ok(None);
@@ -666,9 +707,9 @@ fn try_onednn_bf16_backward(
                 return Ok(None);
             }
             let (kind, deps) = if operand == 0 {
-                (TrainConvKind::BackwardData, [false, true, false])
+                (TrainConvKind::BackwardData, [false, true, false, false])
             } else {
-                (TrainConvKind::BackwardWeights, [true, false, false])
+                (TrainConvKind::BackwardWeights, [true, false, false, false])
             };
             let Some(conv) = Bf16Conv1d::try_new_transposed(spec, kind, false, threads)? else {
                 return Ok(None);
@@ -700,9 +741,9 @@ fn try_onednn_bf16_backward(
                 return Ok(None);
             }
             let (kind, deps) = if operand == 0 {
-                (TrainConvKind::BackwardData, [false, true, false])
+                (TrainConvKind::BackwardData, [false, true, false, false])
             } else {
-                (TrainConvKind::BackwardWeights, [true, false, false])
+                (TrainConvKind::BackwardWeights, [true, false, false, false])
             };
             let Some(conv) = Bf16Conv2d::try_new(spec, kind, false, threads)? else {
                 return Ok(None);
@@ -808,7 +849,7 @@ impl Backend for TypedHost {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         output: (&Layout, DType),
     ) -> Result<TypedForward> {
         match op {
@@ -941,6 +982,51 @@ impl Backend for TypedHost {
                     cpu::ScatterAddPlan::new_typed(spec.clone(), output.1),
                 )));
             }
+            Operation::Rope(spec) => {
+                let (x_l, x_dt) = inputs[0].ok_or_else(|| invalid("rope input missing"))?;
+                if x_dt != output.1 || !x_dt.is_float() {
+                    return Err(invalid(
+                        "rope requires matching floating-point input/output",
+                    ));
+                }
+                return Ok(TypedForward::TypedRope(Box::new(cpu::TypedRopePlan::new(
+                    spec, x_dt, x_l, output.0,
+                )?)));
+            }
+            Operation::Sdpa(spec) => {
+                let (ql, qdt) = inputs[0].ok_or_else(|| invalid("sdpa query missing"))?;
+                let (kl, kdt) = inputs[1].ok_or_else(|| invalid("sdpa key missing"))?;
+                let (vl, vdt) = inputs[2].ok_or_else(|| invalid("sdpa value missing"))?;
+                if !qdt.is_float() || qdt != kdt || qdt != vdt || qdt != output.1 {
+                    return Err(invalid("sdpa requires matching float Q/K/V/O dtypes"));
+                }
+                let plan = cpu::MaskedSdpaPlan::new(*spec, output.1, ql, kl, vl, output.0)?;
+                let qv = crate::sdpa::SdpaView4::new(ql, &spec.query_shape(), false)?;
+                let kv = crate::sdpa::SdpaView4::new(kl, &spec.kv_shape(), false)?;
+                let vv = crate::sdpa::SdpaView4::new(vl, &spec.kv_shape(), false)?;
+                let state = Rc::new(RefCell::new(CpuMaskedSdpaState {
+                    spec: *spec,
+                    dtype: output.1,
+                    qv,
+                    kv,
+                    vv,
+                    launch_operand: None,
+                    has_dq: false,
+                    has_dk: false,
+                    has_dv: false,
+                    has_dbias: false,
+                    lse: None,
+                    o_f32: None,
+                    dk_cache: None,
+                    dv_cache: None,
+                    dbias_cache: None,
+                }));
+                *self.last_masked_sdpa.borrow_mut() = Some(Rc::clone(&state));
+                return Ok(TypedForward::MaskedSdpa {
+                    plan: Box::new(plan),
+                    state,
+                });
+            }
             _ => {}
         }
         if let Operation::Cast(spec) = op {
@@ -953,7 +1039,7 @@ impl Backend for TypedHost {
             output.1 == DType::F32 && inputs.iter().flatten().all(|&(_, dt)| dt == DType::F32);
         if all_f32 {
             return Ok(TypedForward::DirectF32(
-                self.0.forward_plan(op, inputs, output)?,
+                self.host.forward_plan(op, inputs, output)?,
             ));
         }
         if let Operation::Norm(spec) = op {
@@ -1018,10 +1104,10 @@ impl Backend for TypedHost {
                 return Ok(plan);
             }
         }
-        let mut input_casts: [Option<cpu::CastPlan>; 3] = [None, None, None];
-        let mut input_bufs: [Option<Tensor>; 3] = [None, None, None];
-        let mut input_layouts: [Option<Layout>; 3] = [None, None, None];
-        for k in 0..3 {
+        let mut input_casts: [Option<cpu::CastPlan>; 4] = [None, None, None, None];
+        let mut input_bufs: [Option<Tensor>; 4] = [None, None, None, None];
+        let mut input_layouts: [Option<Layout>; 4] = [None, None, None, None];
+        for k in 0..4 {
             if let Some((layout, dt)) = inputs[k] {
                 if dt == DType::F32 {
                     // Input is already FP32: skip redundant CastPlan and scratch buffer.
@@ -1043,9 +1129,10 @@ impl Backend for TypedHost {
             input_layouts[0].as_ref().map(|l| (l, DType::F32)),
             input_layouts[1].as_ref().map(|l| (l, DType::F32)),
             input_layouts[2].as_ref().map(|l| (l, DType::F32)),
+            input_layouts[3].as_ref().map(|l| (l, DType::F32)),
         ];
         let inner = self
-            .0
+            .host
             .forward_plan(op, f32_inputs, (&out_layout, DType::F32))?;
         Ok(TypedForward::Promoted(Box::new(PromotedForward {
             inner,
@@ -1062,7 +1149,7 @@ impl Backend for TypedHost {
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         upstream: (&Layout, DType),
         output: (&Layout, DType),
     ) -> Result<TypedBackward> {
@@ -1186,6 +1273,151 @@ impl Backend for TypedHost {
                 }
                 return Err(invalid("scatter_add indices are not differentiable"));
             }
+            Operation::Rope(spec) => {
+                if operand != 0 {
+                    return Err(invalid("rope auxiliary inputs are not differentiable"));
+                }
+                if upstream.1 != output.1 || !output.1.is_float() {
+                    return Err(invalid(
+                        "rope backward requires matching floating-point upstream/output",
+                    ));
+                }
+                return Ok(TypedBackward::TypedRope(Box::new(
+                    cpu::TypedRopeBackward::new(
+                        spec,
+                        output.1,
+                        upstream.0,
+                        output.0,
+                        inputs[1].is_some(),
+                        inputs[2].is_some(),
+                    )?,
+                )));
+            }
+            Operation::Sdpa(spec) => {
+                let state = self
+                    .last_masked_sdpa
+                    .borrow()
+                    .clone()
+                    .ok_or_else(|| invalid("masked sdpa backward missing forward state"))?;
+                let dyv = crate::sdpa::SdpaView4::new(upstream.0, &spec.query_shape(), false)?;
+                let (outv, bias_dims) = match operand {
+                    0 => (
+                        Some(crate::sdpa::SdpaView4::new(
+                            output.0,
+                            &spec.query_shape(),
+                            true,
+                        )?),
+                        None,
+                    ),
+                    1 | 2 => (
+                        Some(crate::sdpa::SdpaView4::new(
+                            output.0,
+                            &spec.kv_shape(),
+                            true,
+                        )?),
+                        None,
+                    ),
+                    3 => {
+                        let crate::SdpaMask::AdditiveBias {
+                            mask_batch,
+                            mask_heads,
+                            ..
+                        } = spec.mask()
+                        else {
+                            return Err(invalid(
+                                "sdpa bias backward requires SdpaMask::AdditiveBias",
+                            ));
+                        };
+                        if !output.0.is_contiguous() || output.0.offset() != 0 {
+                            return Err(invalid("sdpa dBias output must be contiguous"));
+                        }
+                        (None, Some((mask_batch, mask_heads)))
+                    }
+                    _ => return Err(invalid("invalid sdpa backward operand")),
+                };
+                let cache_copy = {
+                    let mut st = state.borrow_mut();
+                    let is_launcher = st.launch_operand.is_none();
+                    if is_launcher {
+                        st.launch_operand = Some(operand);
+                        let qs = spec.query_shape();
+                        if !qs.is_empty() {
+                            let bh = spec.batch() * spec.num_heads();
+                            st.lse = Some(vec![f32::NEG_INFINITY; bh * spec.seq_q()]);
+                            st.o_f32 = Some(vec![0.0f32; qs.len()]);
+                        }
+                    }
+                    match operand {
+                        0 => {
+                            st.has_dq = true;
+                            None
+                        }
+                        1 => {
+                            st.has_dk = true;
+                            if !is_launcher {
+                                let kvs = spec.kv_shape();
+                                let l = Layout::contiguous(kvs.dims())?;
+                                if st.dk_cache.is_none() {
+                                    let t = TypedTensor::zeros(output.1, kvs.dims())?;
+                                    st.dk_cache = Some((t, l.clone()));
+                                }
+                                Some(Box::new(cpu::CastBackward::new(
+                                    CastSpec::new(output.1, output.1)?,
+                                    &l,
+                                    output.0,
+                                )?))
+                            } else {
+                                None
+                            }
+                        }
+                        2 => {
+                            st.has_dv = true;
+                            if !is_launcher {
+                                let kvs = spec.kv_shape();
+                                let l = Layout::contiguous(kvs.dims())?;
+                                if st.dv_cache.is_none() {
+                                    let t = TypedTensor::zeros(output.1, kvs.dims())?;
+                                    st.dv_cache = Some((t, l.clone()));
+                                }
+                                Some(Box::new(cpu::CastBackward::new(
+                                    CastSpec::new(output.1, output.1)?,
+                                    &l,
+                                    output.0,
+                                )?))
+                            } else {
+                                None
+                            }
+                        }
+                        3 => {
+                            st.has_dbias = true;
+                            if !is_launcher {
+                                let (mb, mh) = bias_dims.unwrap();
+                                let l = Layout::contiguous(output.0.shape().dims())?;
+                                if st.dbias_cache.is_none() {
+                                    let t = TypedTensor::zeros(output.1, output.0.shape().dims())?;
+                                    st.dbias_cache = Some((t, l.clone(), mb, mh));
+                                }
+                                Some(Box::new(cpu::CastBackward::new(
+                                    CastSpec::new(output.1, output.1)?,
+                                    &l,
+                                    output.0,
+                                )?))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                };
+                return Ok(TypedBackward::MaskedSdpa {
+                    state,
+                    operand,
+                    dyv,
+                    outv,
+                    bias_dims,
+                    cache_copy,
+                });
+            }
             _ => {}
         }
         if let Operation::Cast(spec) = op {
@@ -1198,7 +1430,7 @@ impl Backend for TypedHost {
             && inputs.iter().flatten().all(|&(_, dt)| dt == DType::F32);
         if all_f32 {
             return Ok(TypedBackward::DirectF32(
-                self.0
+                self.host
                     .backward_plan(op, operand, inputs, upstream, output)?,
             ));
         }
@@ -1281,8 +1513,8 @@ impl Backend for TypedHost {
                 return Ok(plan);
             }
         }
-        let mut input_layouts: [Option<Layout>; 3] = [None, None, None];
-        for k in 0..3 {
+        let mut input_layouts: [Option<Layout>; 4] = [None, None, None, None];
+        for k in 0..4 {
             if let Some((layout, dt)) = inputs[k] {
                 input_layouts[k] = Some(if dt == DType::F32 {
                     layout.clone()
@@ -1301,8 +1533,9 @@ impl Backend for TypedHost {
             input_layouts[0].as_ref().map(|l| (l, DType::F32)),
             input_layouts[1].as_ref().map(|l| (l, DType::F32)),
             input_layouts[2].as_ref().map(|l| (l, DType::F32)),
+            input_layouts[3].as_ref().map(|l| (l, DType::F32)),
         ];
-        let inner = self.0.backward_plan(
+        let inner = self.host.backward_plan(
             op,
             operand,
             f32_inputs,
@@ -1310,9 +1543,9 @@ impl Backend for TypedHost {
             (&out_layout, DType::F32),
         )?;
         let deps = Host::dependencies(&inner);
-        let mut input_casts: [Option<cpu::CastPlan>; 3] = [None, None, None];
-        let mut input_bufs: [Option<Tensor>; 3] = [None, None, None];
-        for k in 0..3 {
+        let mut input_casts: [Option<cpu::CastPlan>; 4] = [None, None, None, None];
+        let mut input_bufs: [Option<Tensor>; 4] = [None, None, None, None];
+        for k in 0..4 {
             if deps[k] {
                 if let Some((layout, dt)) = inputs[k] {
                     if dt != DType::F32 {
@@ -1357,36 +1590,50 @@ impl Backend for TypedHost {
         })))
     }
 
-    fn dependencies(plan: &TypedBackward) -> [bool; 3] {
+    fn dependencies(plan: &TypedBackward) -> [bool; 4] {
         match plan {
             TypedBackward::DirectF32(p) => Host::dependencies(p),
-            TypedBackward::Cast(p) => [p.input_required(), false, false],
-            TypedBackward::ComplexConj(p) => [p.input_required(), false, false],
+            TypedBackward::Cast(p) => [p.input_required(), false, false, false],
+            TypedBackward::ComplexConj(p) => [p.input_required(), false, false, false],
             TypedBackward::ComplexBinary(p) => [
                 p.input_required() && p.operand() == 1,
                 p.input_required() && p.operand() == 0,
                 false,
+                false,
             ],
-            TypedBackward::ComplexAbs(p) => [p.input_required(), false, false],
+            TypedBackward::ComplexAbs(p) => [p.input_required(), false, false, false],
             TypedBackward::Embedding(_)
             | TypedBackward::IndexSelect(_)
             | TypedBackward::Gather(_)
-            | TypedBackward::ScatterAdd(_) => [false, true, false],
-            TypedBackward::Norm16 { .. } => [true, false, false],
-            TypedBackward::HalfUnary { op, .. } => [*op != UnaryOp::Neg, false, false],
+            | TypedBackward::ScatterAdd(_) => [false, true, false, false],
+            TypedBackward::TypedRope(p) => p.input_dependencies(),
+            TypedBackward::MaskedSdpa { state, operand, .. } => {
+                let st = state.borrow();
+                if st.launch_operand == Some(*operand) {
+                    let need_v = st.has_dq
+                        || st.has_dk
+                        || st.has_dbias
+                        || matches!(st.spec.mask(), crate::SdpaMask::AdditiveBias { .. });
+                    [true, true, need_v, st.spec.requires_mask_input()]
+                } else {
+                    [false, false, false, false]
+                }
+            }
+            TypedBackward::Norm16 { .. } => [true, false, false, false],
+            TypedBackward::HalfUnary { op, .. } => [*op != UnaryOp::Neg, false, false, false],
             TypedBackward::HalfBinary { op, operand, .. } => match op {
-                BinaryOp::Add | BinaryOp::Sub => [false, false, false],
+                BinaryOp::Add | BinaryOp::Sub => [false, false, false, false],
                 BinaryOp::Mul => {
                     if *operand == 0 {
-                        [false, true, false]
+                        [false, true, false, false]
                     } else {
-                        [true, false, false]
+                        [true, false, false, false]
                     }
                 }
                 _ => unreachable!(),
             },
             TypedBackward::HalfSquareF32 { .. } | TypedBackward::HalfSquareReduce { .. } => {
-                [true, false, false]
+                [true, false, false, false]
             }
             #[cfg(all(feature = "onednn", feature = "mkl"))]
             TypedBackward::OneDnnBf16Matmul(p) => p.deps,
@@ -1431,6 +1678,16 @@ impl Backend for TypedHost {
             TypedForward::ScatterAdd(p) => PlanMemory {
                 workspace: p.host_scratch_bytes(),
                 metadata: size_of::<cpu::ScatterAddPlan>(),
+                ..PlanMemory::default()
+            },
+            TypedForward::TypedRope(p) => PlanMemory {
+                workspace: p.workspace_bytes(),
+                metadata: p.host_metadata_bytes(),
+                ..PlanMemory::default()
+            },
+            TypedForward::MaskedSdpa { plan, .. } => PlanMemory {
+                workspace: plan.workspace_bytes(),
+                metadata: plan.host_metadata_bytes(),
                 ..PlanMemory::default()
             },
             TypedForward::Norm16 { spec, .. } => PlanMemory {
@@ -1510,6 +1767,32 @@ impl Backend for TypedHost {
                 metadata: size_of::<cpu::ScatterAddBackward>(),
                 ..PlanMemory::default()
             },
+            TypedBackward::TypedRope(p) => PlanMemory {
+                workspace: p.workspace_bytes(),
+                metadata: p.host_metadata_bytes(),
+                ..PlanMemory::default()
+            },
+            TypedBackward::MaskedSdpa { state, operand, .. } => {
+                let st = state.borrow();
+                let ws = if st.launch_operand == Some(*operand) {
+                    st.dk_cache
+                        .as_ref()
+                        .map_or(0, |(t, _)| t.shape().len() * t.dtype().byte_size())
+                        + st.dv_cache
+                            .as_ref()
+                            .map_or(0, |(t, _)| t.shape().len() * t.dtype().byte_size())
+                        + st.dbias_cache
+                            .as_ref()
+                            .map_or(0, |(t, _, _, _)| t.shape().len() * t.dtype().byte_size())
+                } else {
+                    0
+                };
+                PlanMemory {
+                    workspace: ws,
+                    metadata: size_of::<CpuMaskedSdpaState>(),
+                    ..PlanMemory::default()
+                }
+            }
             TypedBackward::Norm16 { spec, .. } => PlanMemory {
                 metadata: spec.metadata_bytes(),
                 ..PlanMemory::default()
@@ -1582,13 +1865,10 @@ impl Backend for TypedHost {
         limit: usize,
     ) -> Result<TypedProjection> {
         if dtype == DType::F32 {
-            return Ok(TypedProjection::DirectF32(Box::new(self.0.project_plan(
-                base,
-                view,
-                upstream,
-                DType::F32,
-                limit,
-            )?)));
+            return Ok(TypedProjection::DirectF32(Box::new(
+                self.host
+                    .project_plan(base, view, upstream, DType::F32, limit)?,
+            )));
         }
         if dtype == DType::Complex64 {
             view.validate_storage(base.len())?;
@@ -1616,7 +1896,7 @@ impl Backend for TypedHost {
         let upstream_layout = Layout::contiguous(upstream.shape().dims())?;
         let out_layout = Layout::contiguous(base.dims())?;
         let inner = self
-            .0
+            .host
             .project_plan(base, view, &upstream_layout, DType::F32, limit)?;
         let upstream_cast = cpu::CastPlan::new(
             CastSpec::new(dtype, DType::F32)?,
@@ -1641,7 +1921,7 @@ impl Backend for TypedHost {
     fn forward(
         &self,
         plan: &mut TypedForward,
-        inputs: [Option<Read<'_, TypedTensor>>; 3],
+        inputs: [Option<Read<'_, TypedTensor>>; 4],
         output: Write<'_, TypedTensor>,
     ) -> Result<()> {
         match plan {
@@ -1682,14 +1962,42 @@ impl Backend for TypedHost {
                 output.0,
                 GradientMode::Overwrite,
             ),
+            TypedForward::TypedRope(p) => {
+                let (xt, xl) = inputs[0].unwrap();
+                let xv = xt.view(xl)?;
+                let cu = inputs[1].map(|(t, _)| t);
+                let off = inputs[2].map(|(t, _)| t);
+                let mut ov = output.0.view_mut(output.1)?;
+                p.run(&xv, cu, off, None, &mut ov)
+            }
+            TypedForward::MaskedSdpa { plan, state } => {
+                let qv = inputs[0].unwrap().0.view(inputs[0].unwrap().1)?;
+                let kv = inputs[1].unwrap().0.view(inputs[1].unwrap().1)?;
+                let vv = inputs[2].unwrap().0.view(inputs[2].unwrap().1)?;
+                let mv = inputs[3].map(|(t, _)| crate::sdpa_masked::MaskInput::Typed(t));
+                let mut ov = output.0.view_mut(output.1)?;
+                let mut st = state.borrow_mut();
+                let CpuMaskedSdpaState { lse, o_f32, .. } = &mut *st;
+                plan.run_inner_with_saved(
+                    &qv,
+                    &kv,
+                    &vv,
+                    mv,
+                    None,
+                    &mut ov,
+                    lse.as_deref_mut(),
+                    o_f32.as_deref_mut(),
+                )
+            }
             TypedForward::DirectF32(p) => {
                 let f32_in = [
                     f32_read(inputs[0])?,
                     f32_read(inputs[1])?,
                     f32_read(inputs[2])?,
+                    f32_read(inputs[3])?,
                 ];
                 let out_f32 = output.0.as_f32_mut()?;
-                self.0.forward(p, f32_in, (out_f32, output.1))
+                self.host.forward(p, f32_in, (out_f32, output.1))
             }
             TypedForward::Cast(p) => {
                 let (src_t, src_l) = inputs[0].unwrap();
@@ -1761,7 +2069,7 @@ impl Backend for TypedHost {
                     .run(at.as_bf16()?, bt.as_bf16()?, bias, output.0.as_bf16_mut()?)
             }
             TypedForward::Promoted(p) => {
-                for k in 0..3 {
+                for k in 0..4 {
                     if let (Some((t, l)), Some(cast), Some(buf), Some(cl)) = (
                         inputs[k],
                         p.input_casts[k].as_ref(),
@@ -1777,8 +2085,9 @@ impl Backend for TypedHost {
                     resolve_f32(inputs[0], &p.input_bufs[0], &p.input_layouts[0])?,
                     resolve_f32(inputs[1], &p.input_bufs[1], &p.input_layouts[1])?,
                     resolve_f32(inputs[2], &p.input_bufs[2], &p.input_layouts[2])?,
+                    resolve_f32(inputs[3], &p.input_bufs[3], &p.input_layouts[3])?,
                 ];
-                self.0
+                self.host
                     .forward(&mut p.inner, f32_in, (&mut p.out_buf, &p.out_layout))?;
                 let src_v = TypedView::F32(p.out_buf.view(&p.out_layout)?);
                 let mut dst_v = output.0.view_mut(output.1)?;
@@ -1790,7 +2099,7 @@ impl Backend for TypedHost {
     fn backward(
         &self,
         plan: &mut TypedBackward,
-        inputs: [Option<Read<'_, TypedTensor>>; 3],
+        inputs: [Option<Read<'_, TypedTensor>>; 4],
         upstream: Read<'_, TypedTensor>,
         output: Write<'_, TypedTensor>,
         mode: GradientMode,
@@ -1833,15 +2142,140 @@ impl Backend for TypedHost {
             }
             TypedBackward::Gather(p) => p.run(inputs[1].unwrap().0, upstream.0, output.0, mode),
             TypedBackward::ScatterAdd(p) => p.run(inputs[1].unwrap().0, upstream.0, output.0, mode),
+            TypedBackward::TypedRope(p) => {
+                let up_v = upstream.0.view(upstream.1)?;
+                let cu = inputs[1].map(|(t, _)| t);
+                let off = inputs[2].map(|(t, _)| t);
+                let mut ov = output.0.view_mut(output.1)?;
+                p.run(&up_v, cu, off, None, &mut ov, mode)
+            }
+            TypedBackward::MaskedSdpa {
+                state,
+                operand,
+                dyv,
+                outv,
+                bias_dims,
+                cache_copy,
+            } => {
+                let mut st = state.borrow_mut();
+                if st.launch_operand == Some(*operand) {
+                    let qv_in = inputs[0].unwrap().0.view(inputs[0].unwrap().1)?;
+                    let kv_in = inputs[1].unwrap().0.view(inputs[1].unwrap().1)?;
+                    let vv_in = inputs[2].map(|(t, l)| t.view(l)).transpose()?;
+                    let mv = inputs[3].map(|(t, _)| crate::sdpa_masked::MaskInput::Typed(t));
+                    let up_v = upstream.0.view(upstream.1)?;
+                    let mut ov = output.0.view_mut(output.1)?;
+                    let spec = st.spec;
+                    let dtype = st.dtype;
+                    let qv = st.qv;
+                    let kv = st.kv;
+                    let vv = st.vv;
+                    let kvs = spec.kv_shape();
+                    let kv_contig_v =
+                        crate::sdpa::SdpaView4::new(&Layout::contiguous(kvs.dims())?, &kvs, true)?;
+                    let CpuMaskedSdpaState {
+                        lse,
+                        o_f32,
+                        dk_cache,
+                        dv_cache,
+                        dbias_cache,
+                        ..
+                    } = &mut *st;
+                    let mut dk_cv = dk_cache.as_mut().map(|(t, l)| t.view_mut(l)).transpose()?;
+                    let mut dv_cv = dv_cache.as_mut().map(|(t, l)| t.view_mut(l)).transpose()?;
+                    let mut db_cv = dbias_cache
+                        .as_mut()
+                        .map(|(t, l, mb, mh)| Ok::<_, crate::Error>((t.view_mut(l)?, *mb, *mh)))
+                        .transpose()?;
+
+                    let (dq_arg, dk_arg, dv_arg, db_arg) = match *operand {
+                        0 => (
+                            Some((&mut ov, outv.unwrap(), mode)),
+                            dk_cv
+                                .as_mut()
+                                .map(|v| (v, kv_contig_v, GradientMode::Overwrite)),
+                            dv_cv
+                                .as_mut()
+                                .map(|v| (v, kv_contig_v, GradientMode::Overwrite)),
+                            db_cv
+                                .as_mut()
+                                .map(|(v, mb, mh)| (v, *mb, *mh, GradientMode::Overwrite)),
+                        ),
+                        1 => (
+                            None,
+                            Some((&mut ov, outv.unwrap(), mode)),
+                            dv_cv
+                                .as_mut()
+                                .map(|v| (v, kv_contig_v, GradientMode::Overwrite)),
+                            db_cv
+                                .as_mut()
+                                .map(|(v, mb, mh)| (v, *mb, *mh, GradientMode::Overwrite)),
+                        ),
+                        2 => (
+                            None,
+                            None,
+                            Some((&mut ov, outv.unwrap(), mode)),
+                            db_cv
+                                .as_mut()
+                                .map(|(v, mb, mh)| (v, *mb, *mh, GradientMode::Overwrite)),
+                        ),
+                        _ => (
+                            None,
+                            None,
+                            None,
+                            Some((&mut ov, bias_dims.unwrap().0, bias_dims.unwrap().1, mode)),
+                        ),
+                    };
+                    crate::sdpa_masked::run_masked_sdpa_bwd_all_with_saved(
+                        spec,
+                        dtype,
+                        qv,
+                        kv,
+                        vv,
+                        *dyv,
+                        &qv_in,
+                        &kv_in,
+                        vv_in.as_ref(),
+                        mv,
+                        None,
+                        &up_v,
+                        lse.as_deref(),
+                        o_f32.as_deref(),
+                        dq_arg,
+                        dk_arg,
+                        dv_arg,
+                        db_arg,
+                    )
+                } else {
+                    let (src_t, src_l) = match *operand {
+                        1 => {
+                            let (t, l) = st.dk_cache.as_ref().unwrap();
+                            (t, l)
+                        }
+                        2 => {
+                            let (t, l) = st.dv_cache.as_ref().unwrap();
+                            (t, l)
+                        }
+                        _ => {
+                            let (t, l, _, _) = st.dbias_cache.as_ref().unwrap();
+                            (t, l)
+                        }
+                    };
+                    let src_v = src_t.view(src_l)?;
+                    let mut dst_v = output.0.view_mut(output.1)?;
+                    cache_copy.as_ref().unwrap().run(&src_v, &mut dst_v, mode)
+                }
+            }
             TypedBackward::DirectF32(p) => {
                 let f32_in = [
                     f32_read(inputs[0])?,
                     f32_read(inputs[1])?,
                     f32_read(inputs[2])?,
+                    f32_read(inputs[3])?,
                 ];
                 let up_f32 = upstream.0.as_f32()?;
                 let out_f32 = output.0.as_f32_mut()?;
-                self.0
+                self.host
                     .backward(p, f32_in, (up_f32, upstream.1), (out_f32, output.1), mode)
             }
             TypedBackward::Cast(p) => {
@@ -1978,7 +2412,7 @@ impl Backend for TypedHost {
                 }
             }
             TypedBackward::Promoted(p) => {
-                for k in 0..3 {
+                for k in 0..4 {
                     if let (Some((t, l)), Some(cast), Some(buf), Some(cl)) = (
                         inputs[k],
                         p.input_casts[k].as_ref(),
@@ -2004,8 +2438,9 @@ impl Backend for TypedHost {
                     resolve_f32(inputs[0], &p.input_bufs[0], &p.input_layouts[0])?,
                     resolve_f32(inputs[1], &p.input_bufs[1], &p.input_layouts[1])?,
                     resolve_f32(inputs[2], &p.input_bufs[2], &p.input_layouts[2])?,
+                    resolve_f32(inputs[3], &p.input_bufs[3], &p.input_layouts[3])?,
                 ];
-                self.0.backward(
+                self.host.backward(
                     &mut p.inner,
                     f32_in,
                     up_pair,
@@ -2030,7 +2465,7 @@ impl Backend for TypedHost {
             TypedProjection::DirectF32(p) => {
                 let up_f32 = upstream.0.as_f32()?;
                 let out_f32 = output.as_f32_mut()?;
-                self.0.project(p, (up_f32, upstream.1), out_f32, mode)
+                self.host.project(p, (up_f32, upstream.1), out_f32, mode)
             }
             TypedProjection::DirectCopy16 { len, dtype } => {
                 if upstream.1.offset() != 0 || !upstream.1.is_contiguous() {
@@ -2080,7 +2515,7 @@ impl Backend for TypedHost {
                     let mut dst_v = TypedViewMut::F32(p.upstream_buf.view_mut(&p.upstream_layout)?);
                     p.upstream_cast.run(&up_v, &mut dst_v)?;
                 }
-                self.0.project(
+                self.host.project(
                     &mut p.inner,
                     (&p.upstream_buf, &p.upstream_layout),
                     &mut p.out_buf,
@@ -2111,7 +2546,7 @@ impl TypedTape {
         bindings: &[Binding<TypedTensor>],
         options: PrepareOptions<'_>,
     ) -> Result<Self> {
-        let mut core = Core::prepare(TypedHost(Host(cpu)), program, bindings, options)?;
+        let mut core = Core::prepare(TypedHost::new(cpu), program, bindings, options)?;
         fuse_cpu_typed_patterns(&mut core)?;
         core.refresh_plan_memory()?;
         Ok(Self { core })

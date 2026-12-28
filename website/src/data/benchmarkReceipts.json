@@ -7737,6 +7737,2633 @@
       ]
     },
     {
+      "id": "b3-intel-i5",
+      "suite": "B3 · Masked SDPA & RoPE",
+      "device": "Intel Core i5-13420H",
+      "scope": "Extended RoPE, block-sparse/packed/masked SDPA and packed RoPE+SDPA tape step",
+      "comparisonLabel": "Comparator",
+      "status": "current",
+      "publishable": true,
+      "measuredAt": "2026-12-27",
+      "measuredAtIso": "2026-12-27T14:22:42.353909Z",
+      "dateBasis": "receipt measured_at (UTC)",
+      "torchVersion": "2.14.1+cpu",
+      "cudaVersion": null,
+      "cudnnVersion": null,
+      "arch": null,
+      "threads": 1,
+      "blocks": 3,
+      "warmup": 3,
+      "iters": 10,
+      "parityPassed": true,
+      "ceilingGbps": null,
+      "source": "benchmarks/receipts/v1/b3-attention-rope/2026-12-27-cpu-intel-i5-13420h-portable/receipt.json",
+      "sourceSha256": "cc45aa009b69c9f9c19b83904ae6fe521d777c9770683f9068ea4f6243079cd4",
+      "sourceRetained": false,
+      "commit": "e82dbb8+worktree",
+      "protocolId": "b3-v1",
+      "runId": "20261227T142242353909Z",
+      "cases": [
+        {
+          "name": "rope_halfsplit_yarn_f32",
+          "kind": "operator",
+          "fastAudioUs": 4602.16,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 20906.362999085104,
+              "speedup": 4.542728414284837,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 6236.134999198839,
+              "speedup": 1.3550452394525265,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 6084.813,
+            "p99Us": 6084.813,
+            "gbps": 7.291,
+            "workspaceBytes": 0.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_f32",
+          "kind": "operator",
+          "fastAudioUs": 1677.038,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 15711.61299943924,
+              "speedup": 9.368668449635154,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 4082.3589988576714,
+              "speedup": 2.4342674398896573,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 1915.139,
+            "p99Us": 1915.139,
+            "gbps": 10.004,
+            "workspaceBytes": 0.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_bf16",
+          "kind": "operator",
+          "fastAudioUs": 1947.623,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 16976.855000393698,
+              "speedup": 8.716704927182365,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 8912.887999031227,
+              "speedup": 4.5762901747572435,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 2610.581,
+            "p99Us": 2610.581,
+            "gbps": 4.307,
+            "workspaceBytes": 0.0
+          }
+        },
+        {
+          "name": "sdpa_sliding_window_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 108364.419,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 348314.2789991689,
+              "speedup": 3.2142864070462918,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 346294.6520012338,
+              "speedup": 3.195649044187039,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 113695.782,
+            "p99Us": 113695.782,
+            "tflops": 0.01638,
+            "workspaceBytes": 8388608.0
+          }
+        },
+        {
+          "name": "sdpa_streaming_chunk_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 98122.838,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 348387.56500175805,
+              "speedup": 3.55052475145244,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 414874.06799933524,
+              "speedup": 4.22810913805138,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 110926.016,
+            "p99Us": 110926.016,
+            "tflops": 0.02693,
+            "workspaceBytes": 8388608.0
+          }
+        },
+        {
+          "name": "sdpa_packed_cu_seqlens_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 33651.591,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 214559.11399971228,
+              "speedup": 6.375898066742588,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 217270.72200155817,
+              "speedup": 6.456476961269325,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 35976.358,
+            "p99Us": 35976.358,
+            "tflops": 0.01482,
+            "workspaceBytes": 4194304.0
+          }
+        },
+        {
+          "name": "sdpa_packed_padded_dense_baseline_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 86640.597,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 113643.4600011853,
+              "speedup": 1.311665246272314,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 111699.04499911354,
+              "speedup": 1.2892229378234032,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 103708.415,
+            "p99Us": 103708.415,
+            "tflops": 0.02177,
+            "workspaceBytes": 8388608.0
+          }
+        },
+        {
+          "name": "sdpa_bool_mask_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 65956.611,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 116295.13499792665,
+              "speedup": 1.7632066480481636,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 121895.11299948208,
+              "speedup": 1.8481106162274177,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 71082.062,
+            "p99Us": 71082.062,
+            "tflops": 0.00661,
+            "workspaceBytes": 4194304.0
+          }
+        },
+        {
+          "name": "sdpa_additive_bias_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 114516.155,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 158507.03600153793,
+              "speedup": 1.3841456343128,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 112363.24700075784,
+              "speedup": 0.981199962579584,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 125463.09,
+            "p99Us": 125463.09,
+            "tflops": 0.03282,
+            "workspaceBytes": 12582912.0
+          }
+        },
+        {
+          "name": "e2e_packed_rope_sdpa_step_f32",
+          "kind": "training",
+          "fastAudioUs": 37865.068,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 231962.69300024142,
+              "speedup": 6.126033974116762,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 222263.24800067232,
+              "speedup": 5.869875844424004,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 39706.336,
+            "p99Us": 39706.336,
+            "tflops": 0.01317,
+            "workspaceBytes": 4194304.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "b3-rtx3090",
+      "suite": "B3 · Masked SDPA & RoPE",
+      "device": "NVIDIA GeForce RTX 3090",
+      "scope": "Extended RoPE, block-sparse/packed/masked SDPA and single-CUDA-Graph dynamic-metadata tape step",
+      "comparisonLabel": "Comparator",
+      "status": "current",
+      "publishable": true,
+      "measuredAt": "2026-12-28",
+      "measuredAtIso": "2026-12-28T09:18:23.222296Z",
+      "dateBasis": "receipt measured_at (UTC)",
+      "torchVersion": "2.12.1+cu130",
+      "cudaVersion": null,
+      "cudnnVersion": null,
+      "arch": null,
+      "threads": null,
+      "blocks": 3,
+      "warmup": 10,
+      "iters": 30,
+      "parityPassed": true,
+      "ceilingGbps": null,
+      "source": "rtx3090_b3_final_raw.json",
+      "sourceSha256": "39fbcb9e05dd6fe75cfb739cba5ef6fee2ef43e0c4ecf7633caef2e3c9bafda4",
+      "sourceRetained": false,
+      "commit": "e82dbb8",
+      "protocolId": "b3-v1",
+      "runId": "20261228T091823222296Z",
+      "cases": [
+        {
+          "name": "rope_halfsplit_yarn_bf16",
+          "kind": "operator",
+          "fastAudioUs": 173.056,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 2182.1439266204834,
+              "speedup": 12.6094670315995,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 434.1759979724884,
+              "speedup": 2.5088757279290426,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 2048.0000972747803,
+              "speedup": 11.834320088727234,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 329.72800731658936,
+              "speedup": 1.9053254860657205,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 175.104,
+            "p99Us": 176.128,
+            "gbps": 775.574,
+            "workspaceBytes": 1049088.0
+          }
+        },
+        {
+          "name": "rope_halfsplit_yarn_f32",
+          "kind": "operator",
+          "fastAudioUs": 329.696,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 1687.5519752502441,
+              "speedup": 5.118509097017386,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 428.0320107936859,
+              "speedup": 1.2982626746872448,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 1560.5759620666504,
+              "speedup": 4.733378512528663,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 345.08800506591797,
+              "speedup": 1.0466854467931608,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 330.752,
+            "p99Us": 330.752,
+            "gbps": 814.191,
+            "workspaceBytes": 1049088.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_bf16",
+          "kind": "operator",
+          "fastAudioUs": 51.2,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 946.1759924888611,
+              "speedup": 18.479999853298068,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 319.487988948822,
+              "speedup": 6.23999978415668,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 857.088029384613,
+              "speedup": 16.740000573918223,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 91.13600105047226,
+              "speedup": 1.7800000205170363,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 52.224,
+            "p99Us": 52.224,
+            "gbps": 655.36,
+            "workspaceBytes": 2097664.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_fp16",
+          "kind": "operator",
+          "fastAudioUs": 51.2,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 948.2240080833435,
+              "speedup": 18.520000157877803,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 309.2480003833771,
+              "speedup": 6.0400000074878335,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 857.088029384613,
+              "speedup": 16.740000573918223,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 91.13600105047226,
+              "speedup": 1.7800000205170363,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 51.2,
+            "p99Us": 52.224,
+            "gbps": 655.36,
+            "workspaceBytes": 2097664.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_f32",
+          "kind": "operator",
+          "fastAudioUs": 88.064,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 826.367974281311,
+              "speedup": 9.383720638187127,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 317.440003156662,
+              "speedup": 3.604651198635788,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 730.1120162010193,
+              "speedup": 8.290697858387302,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 134.14399325847626,
+              "speedup": 1.5232557374009388,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 89.088,
+            "p99Us": 89.088,
+            "gbps": 762.047,
+            "workspaceBytes": 2097664.0
+          }
+        },
+        {
+          "name": "sdpa_sliding_window_bf16",
+          "kind": "sdpa",
+          "fastAudioUs": 578.56,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 7586.81583404541,
+              "speedup": 13.113274049442428,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 7636.99197769165,
+              "speedup": 13.199999961441598,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 7528.448104858398,
+              "speedup": 13.012389561771293,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 7519.231796264648,
+              "speedup": 12.99645982484902,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · bf16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "bf16",
+              "otherUs": 829.4399976730347,
+              "speedup": 1.433628314562076,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · bf16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "bf16",
+              "otherUs": 678.9119839668274,
+              "speedup": 1.1734512997214246,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 580.608,
+            "p99Us": 580.608,
+            "tflops": 25.36711,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_sliding_window_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 578.56,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 7776.256084442139,
+              "speedup": 13.440708110554029,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 7828.479766845703,
+              "speedup": 13.530973048336739,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 7721.983909606934,
+              "speedup": 13.346902498629243,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 7711.7438316345215,
+              "speedup": 13.329203248815201,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · fp16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "fp16",
+              "otherUs": 830.4640054702759,
+              "speedup": 1.4353982395434803,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · fp16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "fp16",
+              "otherUs": 692.2240257263184,
+              "speedup": 1.1964602214572706,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 594.944,
+            "p99Us": 609.28,
+            "tflops": 25.36711,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_sliding_window_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 2908.16,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 34269.18411254883,
+              "speedup": 11.783802855602453,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 34293.758392333984,
+              "speedup": 11.792252968314669,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 34299.903869628906,
+              "speedup": 11.79436615235369,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 34326.5266418457,
+              "speedup": 11.80352065974558,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 11561.984062194824,
+              "speedup": 3.9757042467384274,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 11442.11196899414,
+              "speedup": 3.9344850245495917,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 2927.616,
+            "p99Us": 2928.64,
+            "tflops": 5.04663,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_streaming_chunk_bf16",
+          "kind": "sdpa",
+          "fastAudioUs": 569.344,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 7630.847930908203,
+              "speedup": 13.402877576488384,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 7684.095859527588,
+              "speedup": 13.49640263097106,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 7526.400089263916,
+              "speedup": 13.219424617215454,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 7561.215877532959,
+              "speedup": 13.28057532446633,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · bf16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "bf16",
+              "otherUs": 843.7759876251221,
+              "speedup": 1.4820143667538817,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · bf16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "bf16",
+              "otherUs": 703.4879922866821,
+              "speedup": 1.2356114972436385,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 572.416,
+            "p99Us": 572.416,
+            "tflops": 38.36685,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_streaming_chunk_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 572.352,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 7777.279853820801,
+              "speedup": 13.588281081957957,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 7833.600044250488,
+              "speedup": 13.686682398682084,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 7719.935894012451,
+              "speedup": 13.488091059369848,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 7716.864109039307,
+              "speedup": 13.482724108659195,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · fp16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "fp16",
+              "otherUs": 908.2239866256714,
+              "speedup": 1.5868276630913694,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · fp16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "fp16",
+              "otherUs": 710.6559872627258,
+              "speedup": 1.2416414850698974,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 575.488,
+            "p99Us": 575.488,
+            "tflops": 38.16521,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_streaming_chunk_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 2911.232,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 34377.72750854492,
+              "speedup": 11.808652662702569,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 34446.33483886719,
+              "speedup": 11.832219087612113,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 34301.95236206055,
+              "speedup": 11.782624113111064,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 34355.201721191406,
+              "speedup": 11.8009151181326,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 11383.808135986328,
+              "speedup": 3.910306061484048,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 11400.192260742188,
+              "speedup": 3.9159339622339226,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 2931.712,
+            "p99Us": 2932.736,
+            "tflops": 7.50333,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_packed_cu_seqlens_bf16",
+          "kind": "sdpa",
+          "fastAudioUs": 200.704,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 2191.3599967956543,
+              "speedup": 10.918367330973245,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 2232.3200702667236,
+              "speedup": 11.122449329693097,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 2124.799966812134,
+              "speedup": 10.586734528520276,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 2120.703935623169,
+              "speedup": 10.566326209857147,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · bf16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "bf16",
+              "otherUs": 499.7119903564453,
+              "speedup": 2.4897958703187046,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · bf16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "bf16",
+              "otherUs": 238.5919988155365,
+              "speedup": 1.1887755043025374,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 203.776,
+            "p99Us": 203.776,
+            "tflops": 19.81257,
+            "workspaceBytes": 8781824.0
+          }
+        },
+        {
+          "name": "sdpa_packed_cu_seqlens_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 194.56,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 2215.9359455108643,
+              "speedup": 11.389473404147124,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 2269.184112548828,
+              "speedup": 11.663158473215605,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 2164.736032485962,
+              "speedup": 11.126315956445117,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 2152.4479389190674,
+              "speedup": 11.063157580792904,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · fp16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "fp16",
+              "otherUs": 497.6640045642853,
+              "speedup": 2.5578947603016307,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · fp16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "fp16",
+              "otherUs": 238.5919988155365,
+              "speedup": 1.2263157833857756,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 196.608,
+            "p99Us": 198.656,
+            "tflops": 20.43823,
+            "workspaceBytes": 8781824.0
+          }
+        },
+        {
+          "name": "sdpa_packed_cu_seqlens_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 802.816,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 9223.16837310791,
+              "speedup": 11.488520872912236,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 9316.351890563965,
+              "speedup": 11.60459170041948,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 9182.208061218262,
+              "speedup": 11.43750007625441,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 9191.424369812012,
+              "speedup": 11.448980052480284,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 3400.7039070129395,
+              "speedup": 4.235969271928984,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 3266.5600776672363,
+              "speedup": 4.068877647763916,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 804.864,
+            "p99Us": 804.864,
+            "tflops": 4.95314,
+            "workspaceBytes": 8781824.0
+          }
+        },
+        {
+          "name": "sdpa_packed_padded_dense_baseline_bf16",
+          "kind": "sdpa",
+          "fastAudioUs": 464.896,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 521.2159752845764,
+              "speedup": 1.1211453212860003,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 639.9999856948853,
+              "speedup": 1.376651951608285,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 488.44799399375916,
+              "speedup": 1.0506607800320054,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 481.27999901771545,
+              "speedup": 1.0352422886359862,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 466.944,
+            "p99Us": 467.968,
+            "tflops": 32.3981,
+            "workspaceBytes": 17301504.0
+          }
+        },
+        {
+          "name": "sdpa_packed_padded_dense_baseline_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 465.92,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 522.2399830818176,
+              "speedup": 1.1208790845677747,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 637.9520297050476,
+              "speedup": 1.3692308329864518,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 491.5199875831604,
+              "speedup": 1.0549450282949013,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 483.3280146121979,
+              "speedup": 1.037362668724669,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 467.968,
+            "p99Us": 468.992,
+            "tflops": 32.32689,
+            "workspaceBytes": 17301504.0
+          }
+        },
+        {
+          "name": "sdpa_packed_padded_dense_baseline_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 2190.336,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 2753.5359859466553,
+              "speedup": 1.257129493350178,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 2809.8559379577637,
+              "speedup": 1.282842421417428,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 2712.575912475586,
+              "speedup": 1.2384291325511638,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 2709.5038890838623,
+              "speedup": 1.2370265973274706,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 2192.384,
+            "p99Us": 2192.384,
+            "tflops": 6.87645,
+            "workspaceBytes": 17563648.0
+          }
+        },
+        {
+          "name": "sdpa_bool_mask_bf16",
+          "kind": "sdpa",
+          "fastAudioUs": 396.288,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 2470.911979675293,
+              "speedup": 6.235142067575332,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 2408.4479808807373,
+              "speedup": 6.077519331599083,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 2407.423973083496,
+              "speedup": 6.074935332595223,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 2322.432041168213,
+              "speedup": 5.8604652201636505,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · bf16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "bf16",
+              "otherUs": 676.8640279769897,
+              "speedup": 1.7080104065149329,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · bf16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "bf16",
+              "otherUs": 419.840008020401,
+              "speedup": 1.0594315447866223,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 399.36,
+            "p99Us": 400.32,
+            "tflops": 9.18226,
+            "workspaceBytes": 17580032.0
+          }
+        },
+        {
+          "name": "sdpa_bool_mask_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 2707.456,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 9393.152236938477,
+              "speedup": 3.469364686605609,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 9428.99227142334,
+              "speedup": 3.482602218253349,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 9330.6884765625,
+              "speedup": 3.44629367072355,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 9311.23161315918,
+              "speedup": 3.439107270130772,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 6080.512046813965,
+              "speedup": 2.2458396542045245,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 5925.8880615234375,
+              "speedup": 2.188729220908276,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 2710.528,
+            "p99Us": 2867.2,
+            "tflops": 1.344,
+            "workspaceBytes": 17563648.0
+          }
+        },
+        {
+          "name": "sdpa_additive_bias_bf16",
+          "kind": "sdpa",
+          "fastAudioUs": 1691.648,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 2563.0719661712646,
+              "speedup": 1.5151331519153304,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 2618.367910385132,
+              "speedup": 1.5478207702696614,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 2501.63197517395,
+              "speedup": 1.4788135446463746,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 2486.272096633911,
+              "speedup": 1.469733713298459,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · bf16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "bf16",
+              "otherUs": 2073.6000537872314,
+              "speedup": 1.225786956735226,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · bf16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "bf16",
+              "otherUs": 1880.0640106201172,
+              "speedup": 1.1113801515564214,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 1708.032,
+            "p99Us": 1708.032,
+            "tflops": 35.54495,
+            "workspaceBytes": 84672512.0
+          }
+        },
+        {
+          "name": "sdpa_additive_bias_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 9816.064,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 9708.54377746582,
+              "speedup": 0.9890465035136099,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 9803.775787353516,
+              "speedup": 0.9987481527579196,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 9663.488388061523,
+              "speedup": 0.984456538594443,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 9669.631958007812,
+              "speedup": 0.9850824075727106,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 9834.496,
+            "p99Us": 9838.592,
+            "tflops": 6.12563,
+            "workspaceBytes": 84672512.0
+          }
+        },
+        {
+          "name": "e2e_packed_rope_sdpa_step_bf16",
+          "kind": "training",
+          "fastAudioUs": 275.456,
+          "comparisons": [
+            {
+              "mode": "eager · bf16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "bf16",
+              "otherUs": 2915.328025817871,
+              "speedup": 10.58364321640433,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · bf16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "bf16",
+              "otherUs": 2258.944034576416,
+              "speedup": 8.20074361994807,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · bf16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "bf16",
+              "otherUs": 2782.20796585083,
+              "speedup": 10.100371623238665,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · bf16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "bf16",
+              "otherUs": 2149.3759155273438,
+              "speedup": 7.802973671030378,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · bf16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "bf16",
+              "otherUs": 605.184018611908,
+              "speedup": 2.1970260898724585,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · bf16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "bf16",
+              "otherUs": 299.00801181793213,
+              "speedup": 1.085501901639217,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 279.552,
+            "p99Us": 279.552,
+            "tflops": 14.43593,
+            "workspaceBytes": 19137536.0
+          }
+        },
+        {
+          "name": "e2e_packed_rope_sdpa_step_f32",
+          "kind": "training",
+          "fastAudioUs": 966.656,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 9892.864227294922,
+              "speedup": 10.234110404626799,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 9391.103744506836,
+              "speedup": 9.715042108575167,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 9786.368370056152,
+              "speedup": 10.123941060787036,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 9268.223762512207,
+              "speedup": 9.587923483133821,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 3559.3600273132324,
+              "speedup": 3.68213721045877,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 3417.088031768799,
+              "speedup": 3.5349576599832817,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 975.872,
+            "p99Us": 976.896,
+            "tflops": 4.11363,
+            "workspaceBytes": 27526264.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "b3-t4",
+      "suite": "B3 · Masked SDPA & RoPE",
+      "device": "NVIDIA T4",
+      "scope": "Extended RoPE, block-sparse/packed/masked SDPA and single-CUDA-Graph dynamic-metadata tape step",
+      "comparisonLabel": "Comparator",
+      "status": "current",
+      "publishable": true,
+      "measuredAt": "2026-12-28",
+      "measuredAtIso": "2026-12-28T06:30:44.503200Z",
+      "dateBasis": "receipt measured_at (UTC)",
+      "torchVersion": "2.14.1+cu130",
+      "cudaVersion": null,
+      "cudnnVersion": null,
+      "arch": "sm_75",
+      "threads": null,
+      "blocks": 3,
+      "warmup": 10,
+      "iters": 30,
+      "parityPassed": true,
+      "ceilingGbps": null,
+      "source": "t4_b3_pass_raw.json",
+      "sourceSha256": "35ab9da78f5df0d7e79f9e62fb3e491376ea1180354c2a20c80dd02e2f32293f",
+      "sourceRetained": false,
+      "commit": "e82dbb8+worktree",
+      "protocolId": "b3-v1",
+      "runId": "20261228T063044503200Z",
+      "cases": [
+        {
+          "name": "rope_halfsplit_yarn_f32",
+          "kind": "operator",
+          "fastAudioUs": 1167.36,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 5726.047992706299,
+              "speedup": 4.905126090243198,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 1329.856038093567,
+              "speedup": 1.1391995940357447,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 5564.41593170166,
+              "speedup": 4.766666608160002,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 1677.3120164871216,
+              "speedup": 1.4368421193865832,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 1186.048,
+            "p99Us": 1188.032,
+            "gbps": 229.951,
+            "workspaceBytes": 1049088.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_fp16",
+          "kind": "operator",
+          "fastAudioUs": 141.312,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 3190.783977508545,
+              "speedup": 22.579709985765856,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 482.56000876426697,
+              "speedup": 3.414855134484452,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 3107.2959899902344,
+              "speedup": 21.98890391467274,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 148.51200580596924,
+              "speedup": 1.0509511280426944,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 142.336,
+            "p99Us": 142.688,
+            "gbps": 237.449,
+            "workspaceBytes": 2097664.0
+          }
+        },
+        {
+          "name": "rope_interleaved_packed_f32",
+          "kind": "operator",
+          "fastAudioUs": 275.552,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 2775.8400440216064,
+              "speedup": 10.073743046762884,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 511.7120146751404,
+              "speedup": 1.8570433699452022,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 2662.048101425171,
+              "speedup": 9.660783087856995,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 288.1599962711334,
+              "speedup": 1.0457554155699593,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 278.368,
+            "p99Us": 287.04,
+            "gbps": 243.543,
+            "workspaceBytes": 2097664.0
+          }
+        },
+        {
+          "name": "sdpa_sliding_window_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 3429.184,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 32047.103881835938,
+              "speedup": 9.34540225366616,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 32241.85562133789,
+              "speedup": 9.402194697437608,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 32090.110778808594,
+              "speedup": 9.35794369121301,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 32109.249114990234,
+              "speedup": 9.363524708790846,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · fp16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "fp16",
+              "otherUs": 76624.4125366211,
+              "speedup": 22.34479471985787,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · fp16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "fp16",
+              "otherUs": 76580.86395263672,
+              "speedup": 22.332095318488804,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 3572.832,
+            "p99Us": 3578.912,
+            "tflops": 4.27985,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_sliding_window_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 12626.976,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 144471.29821777344,
+              "speedup": 11.441480384359124,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 140145.59936523438,
+              "speedup": 11.098904390507622,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 143610.3057861328,
+              "speedup": 11.373293636269905,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 140656.03637695312,
+              "speedup": 11.139328717893589,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 57242.01583862305,
+              "speedup": 4.533311525944378,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 57120.704650878906,
+              "speedup": 4.523704222679991,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 12709.76,
+            "p99Us": 13033.472,
+            "tflops": 1.1623,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_streaming_chunk_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 3377.6,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 32843.265533447266,
+              "speedup": 9.723846972242796,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 32856.73522949219,
+              "speedup": 9.727834921095509,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 32820.48034667969,
+              "speedup": 9.717101002688207,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 32829.44107055664,
+              "speedup": 9.719753988203648,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · fp16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "fp16",
+              "otherUs": 84333.50372314453,
+              "speedup": 24.968469837501342,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · fp16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "fp16",
+              "otherUs": 84192.29125976562,
+              "speedup": 24.926661315657753,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 3559.008,
+            "p99Us": 3559.424,
+            "tflops": 6.46729,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_streaming_chunk_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 12690.176,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 145127.42614746094,
+              "speedup": 11.436202787688755,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 146332.6416015625,
+              "speedup": 11.531175107544804,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 141675.07934570312,
+              "speedup": 11.164154015334628,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 145975.2960205078,
+              "speedup": 11.503015877833988,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 55600.28839111328,
+              "speedup": 4.381364639159716,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 55330.814361572266,
+              "speedup": 4.360129785557921,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 12897.056,
+            "p99Us": 12968.384,
+            "tflops": 1.72133,
+            "workspaceBytes": 35127296.0
+          }
+        },
+        {
+          "name": "sdpa_packed_cu_seqlens_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 636.8,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 8410.592079162598,
+              "speedup": 13.207588064011619,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 8390.975952148438,
+              "speedup": 13.176783844454205,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 8326.047897338867,
+              "speedup": 13.074823959388926,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 8333.696365356445,
+              "speedup": 13.086834744592409,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · fp16",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "fp16",
+              "otherUs": 25851.360321044922,
+              "speedup": 40.59572914736954,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · fp16",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "fp16",
+              "otherUs": 25666.59164428711,
+              "speedup": 40.30557733085288,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 648.736,
+            "p99Us": 670.176,
+            "tflops": 6.24444,
+            "workspaceBytes": 8781824.0
+          }
+        },
+        {
+          "name": "sdpa_packed_cu_seqlens_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 3284.544,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 35549.34310913086,
+              "speedup": 10.823220242788912,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 35588.096618652344,
+              "speedup": 10.835018991571538,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 35661.441802978516,
+              "speedup": 10.857349392481428,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 35604.4807434082,
+              "speedup": 10.840007241007642,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 15373.824119567871,
+              "speedup": 4.680657077380565,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 15226.240158081055,
+              "speedup": 4.635724215623555,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 3297.6,
+            "p99Us": 3313.472,
+            "tflops": 1.21066,
+            "workspaceBytes": 8781824.0
+          }
+        },
+        {
+          "name": "sdpa_packed_padded_dense_baseline_fp16",
+          "kind": "sdpa",
+          "fastAudioUs": 1996.192,
+          "comparisons": [
+            {
+              "mode": "eager · fp16",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "fp16",
+              "otherUs": 3053.6959171295166,
+              "speedup": 1.5297606227905516,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · fp16",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "fp16",
+              "otherUs": 3022.304058074951,
+              "speedup": 1.5140347512037675,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · fp16",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "fp16",
+              "otherUs": 2768.8961029052734,
+              "speedup": 1.387089069040089,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · fp16",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "fp16",
+              "otherUs": 2826.688051223755,
+              "speedup": 1.4160401660881092,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 2201.632,
+            "p99Us": 2203.616,
+            "tflops": 7.54524,
+            "workspaceBytes": 524288.0
+          }
+        },
+        {
+          "name": "sdpa_packed_padded_dense_baseline_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 9164.992,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 10588.000297546387,
+              "speedup": 1.1552656344431491,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 10821.663856506348,
+              "speedup": 1.1807608622578556,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 10412.128448486328,
+              "speedup": 1.1360761087938023,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 10465.408325195312,
+              "speedup": 1.1418895210378048,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 9414.624,
+            "p99Us": 9433.184,
+            "tflops": 1.6434,
+            "workspaceBytes": 17563648.0
+          }
+        },
+        {
+          "name": "sdpa_bool_mask_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 8855.552,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 38713.600158691406,
+              "speedup": 4.371675549834884,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 38702.84652709961,
+              "speedup": 4.370461212028297,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 37916.67175292969,
+              "speedup": 4.281683598371924,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 38164.35241699219,
+              "speedup": 4.309652567902282,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 33501.216888427734,
+              "speedup": 3.783074944218919,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 33343.48678588867,
+              "speedup": 3.7652635076716474,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 9316.544,
+            "p99Us": 9396.704,
+            "tflops": 0.41091,
+            "workspaceBytes": 17563648.0
+          }
+        },
+        {
+          "name": "sdpa_additive_bias_f32",
+          "kind": "sdpa",
+          "fastAudioUs": 39758.881,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 41779.20150756836,
+              "speedup": 1.0508143201406588,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 41930.46569824219,
+              "speedup": 1.0546188585700433,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 42311.67984008789,
+              "speedup": 1.0642070092487736,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 41447.425842285156,
+              "speedup": 1.0424696269063798,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 130889.25170898438,
+              "speedup": 3.292075843607982,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 130809.86022949219,
+              "speedup": 3.2900790198167846,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 40068.958,
+            "p99Us": 40124.416,
+            "tflops": 1.51236,
+            "workspaceBytes": 84672512.0
+          }
+        },
+        {
+          "name": "e2e_packed_rope_sdpa_step_f32",
+          "kind": "training",
+          "fastAudioUs": 3914.496,
+          "comparisons": [
+            {
+              "mode": "eager · f32",
+              "rawMode": "eager",
+              "cleanMode": "eager",
+              "precision": "f32",
+              "otherUs": 38280.76934814453,
+              "speedup": 9.779233226485486,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile · f32",
+              "rawMode": "compile",
+              "cleanMode": "compile",
+              "precision": "f32",
+              "otherUs": 36122.623443603516,
+              "speedup": 9.22791170143066,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "cudagraph · f32",
+              "rawMode": "cudagraph",
+              "cleanMode": "cudagraph",
+              "precision": "f32",
+              "otherUs": 37904.38461303711,
+              "speedup": 9.683081707846197,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "compile+cudagraph · f32",
+              "rawMode": "compile+cudagraph",
+              "cleanMode": "compile+cudagraph",
+              "precision": "f32",
+              "otherUs": 35818.302154541016,
+              "speedup": 9.150169563218615,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention · f32",
+              "rawMode": "flex_attention",
+              "cleanMode": "flex_attention",
+              "precision": "f32",
+              "otherUs": 15917.0560836792,
+              "speedup": 4.066182743239283,
+              "isSyntheticBest": false
+            },
+            {
+              "mode": "flex_attention+cudagraph · f32",
+              "rawMode": "flex_attention+cudagraph",
+              "cleanMode": "flex_attention+cudagraph",
+              "precision": "f32",
+              "otherUs": 15791.168212890625,
+              "speedup": 4.034023336054149,
+              "isSyntheticBest": false
+            }
+          ],
+          "diagnostics": {
+            "p95Us": 4034.656,
+            "p99Us": 4036.608,
+            "tflops": 1.01583,
+            "workspaceBytes": 27526264.0
+          }
+        }
+      ]
+    },
+    {
       "id": "foundation-epyc-t1",
       "suite": "Foundation · FP32 CPU",
       "device": "AMD EPYC 7B12 · 1 thread",

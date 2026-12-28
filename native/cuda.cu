@@ -194,6 +194,53 @@ extern "C" int fa_cuda_zero(Context *ctx, void *destination, size_t bytes) {
     return bytes ? rt(cudaMemsetAsync(destination, 0, bytes, ctx->stream)) : 0;
 }
 
+extern "C" int fa_cuda_step_ctrl_create(Context *ctx, void **dev_out, void **pinned_out) {
+    if (!ctx || !dev_out || !pinned_out) return rt(cudaErrorInvalidValue);
+    TRY(activate(ctx));
+    void *dev = nullptr;
+    void *host = nullptr;
+    int code = rt(cudaMalloc(&dev, sizeof(FaStepControlBlock)));
+    if (!code) code = rt(cudaHostAlloc(&host, sizeof(FaStepControlBlock), cudaHostAllocDefault));
+    if (!code) {
+        FaStepControlBlock init{};
+        init.pad_sentinel = -1;
+        std::memcpy(host, &init, sizeof(FaStepControlBlock));
+        code = rt(cudaMemcpyAsync(dev, host, sizeof(FaStepControlBlock), cudaMemcpyHostToDevice, ctx->stream));
+    }
+    if (!code) code = rt(cudaStreamSynchronize(ctx->stream));
+    if (code) {
+        if (dev) cudaFree(dev);
+        if (host) cudaFreeHost(host);
+        return code;
+    }
+    *dev_out = dev;
+    *pinned_out = host;
+    return 0;
+}
+
+extern "C" int fa_cuda_step_ctrl_update(Context *ctx, void *dev, void *pinned_host, const FaStepControlBlock *src) {
+    if (!ctx || !dev || !pinned_host || !src) return rt(cudaErrorInvalidValue);
+    TRY(activate(ctx));
+    std::memcpy(pinned_host, src, sizeof(FaStepControlBlock));
+    return rt(cudaMemcpyAsync(dev, pinned_host, sizeof(FaStepControlBlock), cudaMemcpyHostToDevice, ctx->stream));
+}
+
+extern "C" int fa_cuda_step_ctrl_read(Context *ctx, const void *dev, FaStepControlBlock *dst) {
+    if (!ctx || !dev || !dst) return rt(cudaErrorInvalidValue);
+    TRY(activate(ctx));
+    int code = rt(cudaMemcpyAsync(dst, dev, sizeof(FaStepControlBlock), cudaMemcpyDeviceToHost, ctx->stream));
+    int sync = rt(cudaStreamSynchronize(ctx->stream));
+    return code ? code : sync;
+}
+
+extern "C" void fa_cuda_step_ctrl_destroy(Context *ctx, void *dev, void *pinned_host) {
+    if (!ctx) return;
+    cudaSetDevice(ctx->device);
+    cudaStreamSynchronize(ctx->stream);
+    if (dev) cudaFree(dev);
+    if (pinned_host) cudaFreeHost(pinned_host);
+}
+
 __global__ static void im2col(const float *x, float *columns, ConvDims s, size_t count) {
     for (size_t i = blockIdx.x*blockDim.x+threadIdx.x; i < count; i += blockDim.x*gridDim.x) {
         int t = i % s.output_len;

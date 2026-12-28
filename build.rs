@@ -208,11 +208,13 @@ fn main() {
             "native/nvrtc_fusion.cu",
             "native/reduce.cu",
             "native/audio_ops.cu",
+            "native/rope_b3.cu",
             "native/indexing.cu",
             "native/complex.cu",
             "native/bf16_tc.cu",
             "native/sdpa_bf16.cu",
             "native/sdpa_fp16.cu",
+            "native/sdpa_masked.cu",
         ];
         if env::var_os("CARGO_FEATURE_CUDNN").is_some() {
             cu_files.extend(["native/cudnn.cu", "native/cudnn_tc.cu", "native/gru.cu"]);

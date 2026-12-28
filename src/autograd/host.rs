@@ -19,6 +19,7 @@ pub(crate) enum Forward {
     Matmul(Box<cpu::MatmulPlan>),
     Bmm(Box<cpu::BatchedMatmulPlan>),
     Sdpa(Box<cpu::SdpaPlan>),
+    MaskedSdpa(Box<cpu::MaskedSdpaPlan>),
     Conv1d(Box<cpu::Conv1dPlan>),
     Conv2d(Box<cpu::Conv2dPlan>),
     ConvTranspose1d(Box<cpu::ConvTranspose1dPlan>),
@@ -40,6 +41,7 @@ pub(crate) enum Backward {
     Matmul(Box<cpu::MatmulBackward>),
     Bmm(Box<cpu::BatchedMatmulBackward>),
     Sdpa(Box<cpu::SdpaBackward>),
+    MaskedSdpa(Box<cpu::MaskedSdpaBackward>),
     Conv1d(Box<cpu::Conv1dBackward>),
     Conv2d(Box<cpu::Conv2dBackward>),
     ConvTranspose1d(Box<cpu::ConvTranspose1dBackward>),
@@ -105,7 +107,7 @@ impl Backend for Host {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         output: (&Layout, DType),
     ) -> Result<Forward> {
         require_f32_dtype(output.1)?;
@@ -137,13 +139,36 @@ impl Backend for Host {
                 b.unwrap(),
                 output,
             )?)),
-            Operation::Sdpa(spec) => Forward::Sdpa(Box::new(cpu::SdpaPlan::new(
-                *spec,
-                a,
-                b.unwrap(),
-                c.unwrap(),
-                output,
-            )?)),
+            Operation::Sdpa(spec) => {
+                if spec.is_standard_mask() {
+                    Forward::Sdpa(Box::new(cpu::SdpaPlan::new(
+                        *spec,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        output,
+                    )?))
+                } else if !spec.requires_mask_input()
+                    || matches!(
+                        spec.mask(),
+                        crate::SdpaMask::AdditiveBias {
+                            bias_dtype: DType::F32,
+                            ..
+                        }
+                    )
+                {
+                    Forward::MaskedSdpa(Box::new(cpu::MaskedSdpaPlan::new(
+                        *spec,
+                        DType::F32,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        output,
+                    )?))
+                } else {
+                    return Err(invalid("auxiliary-masked SDPA requires cpu::TypedTape"));
+                }
+            }
             Operation::Conv1d(spec) => Forward::Conv1d(Box::new(cpu::Conv1dPlan::new(
                 self.0,
                 *spec,
@@ -208,7 +233,7 @@ impl Backend for Host {
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         upstream: (&Layout, DType),
         output: (&Layout, DType),
     ) -> Result<Backward> {
@@ -263,17 +288,31 @@ impl Backend for Host {
                 let sdpa_op = match operand {
                     0 => SdpaOperand::Query,
                     1 => SdpaOperand::Key,
-                    _ => SdpaOperand::Value,
+                    2 => SdpaOperand::Value,
+                    _ => SdpaOperand::Bias,
                 };
-                Backward::Sdpa(Box::new(cpu::SdpaBackward::new(
-                    sdpa_op,
-                    *spec,
-                    a,
-                    b.unwrap(),
-                    c.unwrap(),
-                    upstream,
-                    output,
-                )?))
+                if spec.is_standard_mask() {
+                    Backward::Sdpa(Box::new(cpu::SdpaBackward::new(
+                        sdpa_op,
+                        *spec,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        upstream,
+                        output,
+                    )?))
+                } else {
+                    Backward::MaskedSdpa(Box::new(cpu::MaskedSdpaBackward::new(
+                        sdpa_op,
+                        *spec,
+                        DType::F32,
+                        a,
+                        b.unwrap(),
+                        c.unwrap(),
+                        upstream,
+                        output,
+                    )?))
+                }
             }
             Operation::Conv1d(spec) => Backward::Conv1d(Box::new(cpu::Conv1dBackward::new(
                 self.0,
@@ -375,26 +414,28 @@ impl Backend for Host {
             }
         })
     }
-    fn dependencies(plan: &Backward) -> [bool; 3] {
-        let pad = |d: [bool; 2]| [d[0], d[1], false];
+    fn dependencies(plan: &Backward) -> [bool; 4] {
+        let pad2 = |d: [bool; 2]| [d[0], d[1], false, false];
+        let pad3 = |d: [bool; 3]| [d[0], d[1], d[2], false];
         match plan {
-            Backward::Unary(p) => [p.input_required(), false, false],
-            Backward::Binary(p) => pad(p.input_dependencies()),
-            Backward::Reduce(p) => [p.input_required(), false, false],
-            Backward::Stft(_) | Backward::CenteredStft(_) | Backward::Istft(_) => [false; 3],
-            Backward::Matmul(p) => pad(p.input_dependencies()),
-            Backward::Bmm(p) => pad(p.input_dependencies()),
-            Backward::Sdpa(p) => p.input_dependencies(),
-            Backward::Conv1d(p) => pad(p.input_dependencies()),
-            Backward::Conv2d(p) => pad(p.input_dependencies()),
-            Backward::ConvTranspose1d(p) => pad(p.input_dependencies()),
-            Backward::ConvTranspose2d(p) => pad(p.input_dependencies()),
-            Backward::Norm(p) => [p.input_required(), false, false],
-            Backward::Softmax(p) => [p.input_required(), false, false],
-            Backward::Rope(p) => [p.input_required(), false, false],
-            Backward::Pad(p) => [p.input_required(), false, false],
-            Backward::Cat(p) => pad(p.input_dependencies()),
-            Backward::Cast(p) => [p.input_required(), false, false],
+            Backward::Unary(p) => [p.input_required(), false, false, false],
+            Backward::Binary(p) => pad2(p.input_dependencies()),
+            Backward::Reduce(p) => [p.input_required(), false, false, false],
+            Backward::Stft(_) | Backward::CenteredStft(_) | Backward::Istft(_) => [false; 4],
+            Backward::Matmul(p) => pad2(p.input_dependencies()),
+            Backward::Bmm(p) => pad2(p.input_dependencies()),
+            Backward::Sdpa(p) => pad3(p.input_dependencies()),
+            Backward::MaskedSdpa(p) => p.input_dependencies(),
+            Backward::Conv1d(p) => pad2(p.input_dependencies()),
+            Backward::Conv2d(p) => pad2(p.input_dependencies()),
+            Backward::ConvTranspose1d(p) => pad2(p.input_dependencies()),
+            Backward::ConvTranspose2d(p) => pad2(p.input_dependencies()),
+            Backward::Norm(p) => [p.input_required(), false, false, false],
+            Backward::Softmax(p) => [p.input_required(), false, false, false],
+            Backward::Rope(p) => [p.input_required(), false, false, false],
+            Backward::Pad(p) => [p.input_required(), false, false, false],
+            Backward::Cat(p) => pad2(p.input_dependencies()),
+            Backward::Cast(p) => [p.input_required(), false, false, false],
         }
     }
     fn forward_memory(plan: &Forward) -> PlanMemory {
@@ -405,6 +446,7 @@ impl Backend for Host {
             Forward::Matmul(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::Bmm(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::Sdpa(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
+            Forward::MaskedSdpa(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::Conv1d(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::Conv2d(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Forward::ConvTranspose1d(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
@@ -428,6 +470,7 @@ impl Backend for Host {
             Backward::Matmul(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::Bmm(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::Sdpa(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
+            Backward::MaskedSdpa(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::Conv1d(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::Conv2d(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
             Backward::ConvTranspose1d(p) => memory(p.workspace_bytes(), p.host_metadata_bytes()),
@@ -465,7 +508,7 @@ impl Backend for Host {
     fn forward(
         &self,
         plan: &mut Forward,
-        inputs: [Option<Read<'_, Tensor>>; 3],
+        inputs: [Option<Read<'_, Tensor>>; 4],
         output: Write<'_, Tensor>,
     ) -> Result<()> {
         let a = inputs[0].map(|(t, l)| t.view(l)).transpose()?;
@@ -484,6 +527,14 @@ impl Backend for Host {
                 c.as_ref().unwrap(),
                 &mut out,
             ),
+            Forward::MaskedSdpa(p) => {
+                let qv = crate::TypedView::F32(a.unwrap());
+                let kv = crate::TypedView::F32(b.unwrap());
+                let vv = crate::TypedView::F32(c.unwrap());
+                let mv = inputs[3].map(|(t, _)| crate::sdpa_masked::MaskInput::F32(t));
+                let mut ov = crate::TypedViewMut::F32(out);
+                p.run_inner(&qv, &kv, &vv, mv, None, &mut ov)
+            }
             Forward::Conv1d(p) => p.run(a.as_ref().unwrap(), b.as_ref().unwrap(), &mut out),
             Forward::Conv2d(p) => p.run(a.as_ref().unwrap(), b.as_ref().unwrap(), &mut out),
             Forward::ConvTranspose1d(p) => {
@@ -510,7 +561,7 @@ impl Backend for Host {
     fn backward(
         &self,
         plan: &mut Backward,
-        inputs: [Option<Read<'_, Tensor>>; 3],
+        inputs: [Option<Read<'_, Tensor>>; 4],
         upstream: Read<'_, Tensor>,
         output: Write<'_, Tensor>,
         mode: GradientMode,
@@ -527,6 +578,24 @@ impl Backend for Host {
             Backward::Matmul(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::Bmm(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::Sdpa(p) => p.run(a.as_ref(), b.as_ref(), c.as_ref(), &dy, &mut out, mode),
+            Backward::MaskedSdpa(p) => {
+                let qv = a.map(crate::TypedView::F32);
+                let kv = b.map(crate::TypedView::F32);
+                let vv = c.map(crate::TypedView::F32);
+                let mv = inputs[3].map(|(t, _)| crate::sdpa_masked::MaskInput::F32(t));
+                let upv = crate::TypedView::F32(dy);
+                let mut ov = crate::TypedViewMut::F32(out);
+                p.run_inner(
+                    qv.as_ref(),
+                    kv.as_ref(),
+                    vv.as_ref(),
+                    mv,
+                    None,
+                    &upv,
+                    &mut ov,
+                    mode,
+                )
+            }
             Backward::Conv1d(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::Conv2d(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),
             Backward::ConvTranspose1d(p) => p.run(a.as_ref(), b.as_ref(), &dy, &mut out, mode),

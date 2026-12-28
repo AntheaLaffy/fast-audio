@@ -250,6 +250,11 @@ impl SdpaBackward {
         let target_shape = match operand {
             SdpaOperand::Query => &qs,
             SdpaOperand::Key | SdpaOperand::Value => &kvs,
+            SdpaOperand::Bias => {
+                return Err(invalid(
+                    "CUDA SdpaBackward does not support Bias operand; use MaskedSdpaBackward",
+                ));
+            }
         };
         let outv = SdpaView4::new(output, target_shape, true)?;
         let d = spec.head_dim();
@@ -299,6 +304,7 @@ impl SdpaBackward {
         match self.operand {
             SdpaOperand::Query | SdpaOperand::Key => [true, true, true],
             SdpaOperand::Value => [true, true, false],
+            SdpaOperand::Bias => [true, true, true],
         }
     }
     pub fn workspace_bytes(&self) -> usize {

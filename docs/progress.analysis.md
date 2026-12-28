@@ -1,7 +1,7 @@
 ---
 source: progress.md
-lines: 2233
-generated_at: 2026-12-27
+lines: 2259
+generated_at: 2026-12-28
 ---
 
 Progress navigation by milestone; evidence remains in the source and linked artifacts.
@@ -10,6 +10,7 @@ Progress navigation by milestone; evidence remains in the source and linked arti
 
 | Intent | Lines | Notes |
 | --- | --- | --- |
+| 2026-12-28: Ticket B3 closed (arbitrary audio attention masks, sequence packing `cu_seqlens`, device-offset `RoPE`, block-sparse `Sdpa`, unified `StepControlBlock`) | 2235–2259 | Complete CPU (`b3-intel-i5` 10/10, worst `0.9812×`, gm `2.6033×`, packed `2.57×`, Miri 0 UB), T4 (`b3-t4` 14/14, worst `1.0425×`, gm `2.9272×`, packed `3.13×`/`2.79×`), and RTX 3090 (`b3-rtx3090` 23/23, worst `0.9845×`, gm `1.5517×` / `6.611×` vs Eager, packed `2.32×`/`2.39×`/`2.73×`, 30/30 CUDA tests, 6/6 sanitizer 0 errors/hazards) receipts; 26 publishable suites / 387 cases (387/387 PASS); `audit --publishable-only == []`; `10/25` Phase A–D tickets closed |
 | 2026-12-27: Historical regression debt closeout, Ticket B2 closed, SQLite DB & website refresh | 2211–2233 | 315/315 fresh + 25/25 retained = 340/340 publishable cases PASS across 23 suites (RTX 4090 170/170, T4 32/32, Xeon 11/11, EPYC 23/23, Intel i5 79/79); `audit --publishable-only` returns `[]`; only Pre-A GTCRN retains `[EXEMPT: blocked by B4 + C6]`; Colab L4 HTTP 503 recorded transparently |
 | 2026-12-21: Performance reopened, B2 indexing in progress | 2183–2209 | Per-case gate before B3, sole GTCRN dependency exception, Intel and T4 screens |
 | 2026-12-21: Ticket B1 closed (U32/Bool/Complex64 storage, zero-copy pair views, aux Tape leaves, AVX2+FMA/NT CPU & 128-bit float4/block-bcast CUDA complex plans, CPU & L4 sm_89 receipts) | 2134–2181 | Complete Local Intel, Colab fa-cpu, T4 & L4 Step Measurement Receipts; L4 52/52 0 spills, 20/20 CUDA tests, 3/3 sanitizer 0 errors/hazards, nsys 1 graph/0 hot allocs, 9/9 ops 233.6–257.5 GB/s (102.1%–112.6% measured ceiling), 1.699× vs Eager / 1.240× vs Best / 10/10 vs Inductor; fa-cpu 10/10 wins (2.339× Eager / 2.034× Best); Miri 12/12 0 UB |

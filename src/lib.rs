@@ -33,9 +33,11 @@ mod pointwise_backward;
 mod reduce;
 mod rope;
 mod sdpa;
+mod sdpa_masked;
 mod simd_math;
 mod softmax;
 mod spec;
+mod step_ctrl;
 mod stft;
 mod storage;
 mod structural;
@@ -68,10 +70,11 @@ pub use optim::{AdamWConfig, Checkpoint, GradScalerConfig, GradScalerState};
 pub use pointwise::{BinaryOp, PointwiseStrategy, UnaryOp};
 pub use pointwise_backward::BinaryOperand;
 pub use reduce::{ReduceOp, ReduceSpec, ReduceStrategy};
-pub use rope::RopeSpec;
-pub use sdpa::{SdpaOperand, SdpaSpec};
+pub use rope::{RopeLayout, RopeScaling, RopeSpec};
+pub use sdpa::{SdpaMask, SdpaOperand, SdpaSpec};
 pub use softmax::{SoftmaxKind, SoftmaxSpec};
 pub use spec::{Activation, CenteredStftSpec, Conv1dSpec, ConvTranspose1dSpec, StftSpec};
+pub use step_ctrl::StepControlBlock;
 pub use storage::{
     FrozenWeight, ReadGuard, SavedRead, SavedValue, Shared, StorageId, StorageVersion, Trackable,
     Tracked, WeightLayout, WriteGuard,

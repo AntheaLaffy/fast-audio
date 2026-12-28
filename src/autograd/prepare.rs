@@ -22,7 +22,7 @@ fn account(resources: &mut Resources, plan: PlanMemory) -> Result<()> {
 }
 fn supports_direct_strided_backward(
     op: &Operation,
-    inputs: &[Option<usize>; 3],
+    inputs: &[Option<usize>; 4],
     operand: usize,
     target: usize,
     values: &[Definition],
@@ -171,7 +171,7 @@ impl<B: Backend> Core<B> {
             let forward = backend.forward_plan(operation, layouts, out_spec)?;
             account(&mut resources, B::forward_memory(&forward))?;
             let mut edges = Vec::new();
-            let mut dependencies = [false; 3];
+            let mut dependencies = [false; 4];
             if graph.gradient_roots[i] {
                 for (operand, input) in inputs.iter().enumerate() {
                     let Some(input) = *input else {
@@ -215,7 +215,7 @@ impl<B: Backend> Core<B> {
                     )?;
                     account(&mut resources, B::backward_memory(&plan))?;
                     let edge_dependencies = B::dependencies(&plan);
-                    for j in 0..3 {
+                    for j in 0..4 {
                         dependencies[j] |= edge_dependencies[j];
                     }
                     let (scratch, projector) = if direct || !contributes {
@@ -260,7 +260,7 @@ impl<B: Backend> Core<B> {
                 gradient: value_gradients[i],
                 edges,
                 dependencies,
-                saved: [None, None, None],
+                saved: [None, None, None, None],
             });
         }
         // Exact activation liveness analysis & storage reuse: any intermediate buffer that is

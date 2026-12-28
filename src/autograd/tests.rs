@@ -66,7 +66,7 @@ impl Backend for AliasWriter {
     fn forward_plan(
         &self,
         o: &Operation,
-        i: [Option<(&Layout, DType)>; 3],
+        i: [Option<(&Layout, DType)>; 4],
         d: (&Layout, DType),
     ) -> Result<Self::Forward> {
         self.host.forward_plan(o, i, d)
@@ -75,13 +75,13 @@ impl Backend for AliasWriter {
         &self,
         o: &Operation,
         s: usize,
-        i: [Option<(&Layout, DType)>; 3],
+        i: [Option<(&Layout, DType)>; 4],
         u: (&Layout, DType),
         d: (&Layout, DType),
     ) -> Result<Self::Backward> {
         self.host.backward_plan(o, s, i, u, d)
     }
-    fn dependencies(p: &Self::Backward) -> [bool; 3] {
+    fn dependencies(p: &Self::Backward) -> [bool; 4] {
         Host::dependencies(p)
     }
     fn forward_memory(p: &Self::Forward) -> PlanMemory {
@@ -106,7 +106,7 @@ impl Backend for AliasWriter {
     fn forward(
         &self,
         p: &mut Self::Forward,
-        i: [Option<Read<'_, Tensor>>; 3],
+        i: [Option<Read<'_, Tensor>>; 4],
         o: Write<'_, Tensor>,
     ) -> Result<()> {
         self.host.forward(p, i, o)?;
@@ -123,7 +123,7 @@ impl Backend for AliasWriter {
     fn backward(
         &self,
         p: &mut Self::Backward,
-        i: [Option<Read<'_, Tensor>>; 3],
+        i: [Option<Read<'_, Tensor>>; 4],
         u: Read<'_, Tensor>,
         o: Write<'_, Tensor>,
         m: G,

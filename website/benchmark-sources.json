@@ -154,6 +154,30 @@
       "parser": "receipt-v1"
     },
     {
+      "id": "b3-rtx3090",
+      "suite": "B3 · Masked SDPA & RoPE",
+      "deviceLabel": "NVIDIA GeForce RTX 3090",
+      "scope": "Extended RoPE, block-sparse/packed/masked SDPA and single-CUDA-Graph dynamic-metadata tape step",
+      "glob": "benchmarks/receipts/v1/b3-rtx3090/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b3-t4",
+      "suite": "B3 · Masked SDPA & RoPE",
+      "deviceLabel": "NVIDIA T4",
+      "scope": "Extended RoPE, block-sparse/packed/masked SDPA and single-CUDA-Graph dynamic-metadata tape step",
+      "glob": "benchmarks/receipts/v1/b3-t4/*.json",
+      "parser": "receipt-v1"
+    },
+    {
+      "id": "b3-intel-i5",
+      "suite": "B3 · Masked SDPA & RoPE",
+      "deviceLabel": "Intel Core i5-13420H",
+      "scope": "Extended RoPE, block-sparse/packed/masked SDPA and packed RoPE+SDPA tape step",
+      "glob": "benchmarks/receipts/v1/b3-intel-i5/*.json",
+      "parser": "receipt-v1"
+    },
+    {
       "id": "foundation-xeon-t1",
       "suite": "Foundation · FP32 CPU",
       "deviceLabel": "Intel Xeon · oneMKL · 1 thread",

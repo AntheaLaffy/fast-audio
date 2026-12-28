@@ -49,18 +49,18 @@ pub(crate) trait Backend {
     fn forward_plan(
         &self,
         op: &Operation,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         output: (&Layout, DType),
     ) -> Result<Self::Forward>;
     fn backward_plan(
         &self,
         op: &Operation,
         operand: usize,
-        inputs: [Option<(&Layout, DType)>; 3],
+        inputs: [Option<(&Layout, DType)>; 4],
         upstream: (&Layout, DType),
         output: (&Layout, DType),
     ) -> Result<Self::Backward>;
-    fn dependencies(plan: &Self::Backward) -> [bool; 3];
+    fn dependencies(plan: &Self::Backward) -> [bool; 4];
     fn forward_memory(plan: &Self::Forward) -> PlanMemory;
     fn backward_memory(plan: &Self::Backward) -> PlanMemory;
     fn project_memory(plan: &Self::Projection) -> PlanMemory;
@@ -75,13 +75,13 @@ pub(crate) trait Backend {
     fn forward(
         &self,
         plan: &mut Self::Forward,
-        inputs: [Option<Read<'_, Self::Tensor>>; 3],
+        inputs: [Option<Read<'_, Self::Tensor>>; 4],
         output: Write<'_, Self::Tensor>,
     ) -> Result<()>;
     fn backward(
         &self,
         plan: &mut Self::Backward,
-        inputs: [Option<Read<'_, Self::Tensor>>; 3],
+        inputs: [Option<Read<'_, Self::Tensor>>; 4],
         upstream: Read<'_, Self::Tensor>,
         output: Write<'_, Self::Tensor>,
         mode: GradientMode,
@@ -89,7 +89,7 @@ pub(crate) trait Backend {
     fn backward_inplace(
         &self,
         _plan: &mut Self::Backward,
-        _inputs: [Option<Read<'_, Self::Tensor>>; 3],
+        _inputs: [Option<Read<'_, Self::Tensor>>; 4],
         _grad: Write<'_, Self::Tensor>,
     ) -> Result<bool> {
         Ok(false)
@@ -99,7 +99,7 @@ pub(crate) trait Backend {
         &self,
         _plan0: &mut Self::Backward,
         _plan1: &mut Self::Backward,
-        _inputs: [Option<Read<'_, Self::Tensor>>; 3],
+        _inputs: [Option<Read<'_, Self::Tensor>>; 4],
         _upstream: Read<'_, Self::Tensor>,
         _out0: (Write<'_, Self::Tensor>, GradientMode),
         _out1: (Write<'_, Self::Tensor>, GradientMode),
@@ -114,7 +114,7 @@ pub(crate) trait Backend {
         &self,
         _plan0: &mut Self::Backward,
         _plan1: &mut Self::Backward,
-        _inputs: [Option<Read<'_, Self::Tensor>>; 3],
+        _inputs: [Option<Read<'_, Self::Tensor>>; 4],
         _grad0: Write<'_, Self::Tensor>,
         _out1: (Write<'_, Self::Tensor>, GradientMode),
     ) -> Result<bool> {
