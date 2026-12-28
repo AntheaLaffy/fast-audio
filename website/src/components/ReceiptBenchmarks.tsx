@@ -43,6 +43,7 @@ const historyMap = bundle.history ?? {};
 
 type ExplorerMode = 'capability' | 'hardware' | 'receipts';
 type SortMode = 'default' | 'speedup-desc' | 'speedup-asc' | 'latency-asc';
+type ReceiptSortMode = 'newest' | 'id' | 'device' | 'geomean-desc' | 'min-asc' | 'cases-desc';
 
 interface FlatCase {
   key: string;
@@ -129,7 +130,7 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
   const [hwFilter, setHwFilter] = useState<string>('all');
   const [precFilter, setPrecFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortMode>('default');
-  const [receiptSort, setReceiptSort] = useState<'newest' | 'id'>('newest');
+  const [receiptSort, setReceiptSort] = useState<ReceiptSortMode>('newest');
   const [showDiag, setShowDiag] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [expandedArchiveId, setExpandedArchiveId] = useState<string | null>(null);
@@ -201,12 +202,35 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
     });
   }, [flatCases]);
 
+  const receiptStatsMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeStats>>();
+    for (const r of receipts) {
+      map.set(r.id, computeStats(r.cases.map(row => getStrongestComparison(row.comparisons))));
+    }
+    return map;
+  }, []);
+
   const sortedReceipts = useMemo(() => {
     if (receiptSort === 'id') return receipts;
-    return [...receipts].sort(
-      (a, b) => (b.measuredAtIso ?? b.measuredAt).localeCompare(a.measuredAtIso ?? a.measuredAt) || a.id.localeCompare(b.id),
-    );
-  }, [receiptSort]);
+    const byDateDesc = (a: ReceiptRecord, b: ReceiptRecord) =>
+      (b.measuredAtIso ?? b.measuredAt).localeCompare(a.measuredAtIso ?? a.measuredAt) || a.id.localeCompare(b.id);
+    if (receiptSort === 'newest') return [...receipts].sort(byDateDesc);
+    if (receiptSort === 'device') {
+      return [...receipts].sort((a, b) => {
+        const ha = getHardwareGroup(a.device);
+        const hb = getHardwareGroup(b.device);
+        if (ha.kind !== hb.kind) return ha.kind === 'gpu' ? -1 : 1;
+        return ha.label.localeCompare(hb.label) || byDateDesc(a, b);
+      });
+    }
+    if (receiptSort === 'geomean-desc') {
+      return [...receipts].sort((a, b) => (receiptStatsMap.get(b.id)?.geo ?? 0) - (receiptStatsMap.get(a.id)?.geo ?? 0) || a.id.localeCompare(b.id));
+    }
+    if (receiptSort === 'min-asc') {
+      return [...receipts].sort((a, b) => (receiptStatsMap.get(a.id)?.min ?? 99) - (receiptStatsMap.get(b.id)?.min ?? 99) || a.id.localeCompare(b.id));
+    }
+    return [...receipts].sort((a, b) => b.cases.length - a.cases.length || byDateDesc(a, b));
+  }, [receiptSort, receiptStatsMap]);
 
   const pointwiseReceipts = useMemo(
     () => receipts.filter(r => r.id.startsWith('pointwise-v2-')),
@@ -512,18 +536,23 @@ export function ReceiptBenchmarks({ lang }: { lang: Lang }) {
           )}
 
           <div className="choices" role="group" aria-label={words('Receipt order', '收据排序', 'レシート並び順')[lang]}>
-            <button type="button" aria-pressed={receiptSort === 'newest'} onClick={() => setReceiptSort('newest')}>
-              {words('Newest first', '按最新日期', '新しい順')[lang]}
-            </button>
-            <button type="button" aria-pressed={receiptSort === 'id'} onClick={() => setReceiptSort('id')}>
-              {words('By suite ID', '按套件编号', 'スイート ID 順')[lang]}
-            </button>
+            {([
+              ['newest', words('Newest first', '按最新日期', '新しい順')],
+              ['id', words('By suite ID', '按套件编号', 'スイート ID 順')],
+              ['device', words('By hardware', '按硬件归类', '機器別')],
+              ['geomean-desc', words('Highest geomean', '均值从高到低', '幾何平均が高い順')],
+              ['min-asc', words('Lowest floor (audit)', '最低项审计', '最小値から監査')],
+              ['cases-desc', words('Most cases', '用例数从多到少', 'ケース数が多い順')],
+            ] as const).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={receiptSort === key} onClick={() => setReceiptSort(key)}>
+                {label[lang]}
+              </button>
+            ))}
           </div>
 
           <div className="receipt-card-grid">
             {sortedReceipts.map(r => {
-              const items = r.cases.map(row => getStrongestComparison(row.comparisons));
-              const stats = computeStats(items);
+              const stats = receiptStatsMap.get(r.id)!;
               const hasHistory = Boolean(historyMap[r.id]?.length);
               return (
                 <article key={r.id} className="receipt-card">
